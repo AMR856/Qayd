@@ -23,6 +23,8 @@ export type Listener = {
   payment_count: number;
   total_value: number;
   total_usd: number;
+  payments_today: number;
+  last_payment_at: string | null;
   last_activity_at: string | null;
 };
 
@@ -44,6 +46,10 @@ export type LogItem = {
 export type LogPage = {
   items: LogItem[];
   next_before_id: number | null;
+};
+
+export type LogDeleteResult = {
+  deleted: number;
 };
 
 export type PaymentCurrency = "SYP" | "USD";
@@ -87,4 +93,41 @@ export type ListenerPayload = {
   label?: string | null;
   channel_input?: string;
   bot_token?: string;
+};
+
+export type ExportColumn = {
+  key: string;
+  header: string;
+  field: string | null;
+  default: string | null;
+};
+
+export type DateOrder = "dmy" | "mdy";
+
+export type WhatsAppRow = {
+  date: string | null;
+  sender: string;
+  raw: string;
+  value: number | null;
+  name: string;
+  description: string;
+  month: number | null;
+  source: string;
+  currency: PaymentCurrency;
+  kind: PaymentKind;
+  cells: string[];
+};
+
+export type WhatsAppParseResponse = {
+  rows: WhatsAppRow[];
+  columns: ExportColumn[];
+  message_count: number;
+  row_count: number;
+  unmatched_messages: number;
+  date_order: DateOrder;
+  date_order_ambiguous: boolean;
+  total_syp: number;
+  total_usd: number;
+  senders: string[];
+  errors: string[];
 };

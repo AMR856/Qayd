@@ -9,13 +9,17 @@ import {
 
 import { apiFetch, buildQuery } from "@/lib/api";
 import type {
+  DateOrder,
   Listener,
   ListenerPayload,
+  LogDeleteResult,
   LogFilters,
+  LogKind,
   LogPage,
   PaymentFilters,
   PaymentPage,
   User,
+  WhatsAppParseResponse,
 } from "@/lib/types";
 
 export const queryKeys = {
@@ -180,6 +184,40 @@ export function useDeleteLog(listenerId: string) {
   });
 }
 
+export function useBulkDeleteLogs(listenerId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (ids: number[]) =>
+      apiFetch<LogDeleteResult>(`/api/listeners/${listenerId}/logs/bulk-delete`, {
+        method: "POST",
+        body: JSON.stringify({ ids }),
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["logs", listenerId] });
+      queryClient.invalidateQueries({ queryKey: ["payments", listenerId] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.listener(listenerId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.listeners });
+    },
+  });
+}
+
+export function useClearLogs(listenerId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (kind?: LogKind) =>
+      apiFetch<LogDeleteResult>(
+        `/api/listeners/${listenerId}/logs${buildQuery({ kind })}`,
+        { method: "DELETE" },
+      ),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["logs", listenerId] });
+      queryClient.invalidateQueries({ queryKey: ["payments", listenerId] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.listener(listenerId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.listeners });
+    },
+  });
+}
+
 export function useDeleteListener(id: string) {
   const queryClient = useQueryClient();
   return useMutation({
@@ -192,12 +230,28 @@ export function useDeleteListener(id: string) {
   });
 }
 
+export function useParseWhatsapp() {
+  return useMutation({
+    mutationFn: ({
+      file,
+      dateOrder,
+    }: {
+      file: File;
+      dateOrder?: DateOrder | null;
+    }) => {
+      const form = new FormData();
+      form.set("file", file);
+      if (dateOrder) form.set("date_order", dateOrder);
+      return apiFetch<WhatsAppParseResponse>("/api/whatsapp/parse", {
+        method: "POST",
+        body: form,
+      });
+    },
+  });
+}
+
 export function useLogout() {
-  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: () => apiFetch<void>("/api/auth/logout", { method: "POST" }),
-    onSettled: () => {
-      queryClient.clear();
-    },
   });
 }

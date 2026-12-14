@@ -4,7 +4,6 @@ import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 
 import { AlertTriangleIcon } from "@/components/Icons";
-import { Spinner } from "@/components/ui/Spinner";
 import { ApiError, errorMessage } from "@/lib/api";
 import { useMe } from "@/lib/hooks";
 import { useI18n } from "@/lib/i18n-context";
@@ -21,14 +20,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
   }, [error, router]);
 
   if (isLoading) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-stone-50">
-        <div className="flex flex-col items-center gap-3 text-stone-500">
-          <Spinner className="h-7 w-7 text-emerald-600" />
-          <span className="text-sm">{dict.loading}</span>
-        </div>
-      </div>
-    );
+    return <>{children}</>;
   }
 
   if (error) {

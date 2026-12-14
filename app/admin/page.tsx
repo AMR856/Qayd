@@ -3,6 +3,7 @@
 import { useState } from "react";
 
 import { GlobeIcon, ShieldIcon, WalletIcon } from "@/components/Icons";
+import { ThemeToggle } from "@/components/ThemeToggle";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Modal } from "@/components/ui/Modal";
 import { Spinner } from "@/components/ui/Spinner";
@@ -252,7 +253,7 @@ export default function AdminPage() {
   };
 
   return (
-    <main className="min-h-screen bg-stone-50">
+    <main className="page-enter min-h-screen bg-stone-50">
       <header className="sticky top-0 z-30 border-b border-stone-200/80 bg-stone-50/85 backdrop-blur">
         <div className="mx-auto flex h-16 w-full max-w-5xl items-center justify-between gap-3 px-4 sm:px-6">
           <div className="flex min-w-0 items-center gap-2.5">
@@ -265,6 +266,8 @@ export default function AdminPage() {
           </div>
 
           <div className="flex items-center gap-1.5">
+            <ThemeToggle className="btn btn-ghost h-9 px-2.5 sm:px-3" />
+
             <button
               type="button"
               onClick={() => setLang(lang === "ar" ? "en" : "ar")}
@@ -319,7 +322,6 @@ export default function AdminPage() {
                     placeholder="••••••••••••"
                     disabled={isUnlocking}
                   />
-                  <p className="mt-1.5 text-xs text-stone-400">{dict.adminSecretHint}</p>
                 </div>
 
                 {error ? (
@@ -338,8 +340,6 @@ export default function AdminPage() {
                 </button>
               </form>
             </div>
-
-            <p className="mt-6 text-center text-xs text-stone-400">{dict.adminNote}</p>
           </div>
         ) : (
           <div className="space-y-6">
@@ -500,8 +500,6 @@ export default function AdminPage() {
                 )}
               </section>
             </div>
-
-            <p className="text-center text-xs text-stone-400">{dict.adminNote}</p>
           </div>
         )}
       </div>

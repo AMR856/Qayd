@@ -4,13 +4,13 @@ import type { ListenerStatus } from "@/lib/types";
 
 const styles: Record<ListenerStatus, string> = {
   running: "bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-600/20",
-  stopped: "bg-stone-100 text-stone-600 ring-1 ring-inset ring-stone-500/15",
+  stopped: "bg-amber-50 text-amber-700 ring-1 ring-inset ring-amber-600/20",
   error: "bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-600/20",
 };
 
 const dots: Record<ListenerStatus, string> = {
   running: "bg-emerald-500 animate-pulse",
-  stopped: "bg-stone-400",
+  stopped: "bg-amber-500",
   error: "bg-rose-500",
 };
 

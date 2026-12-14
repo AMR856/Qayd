@@ -7,22 +7,22 @@ import { useState } from "react";
 import {
   AlertTriangleIcon,
   ArrowLeftIcon,
-  BotIcon,
+  InfoIcon,
   PencilIcon,
   PlayIcon,
   StopIcon,
   TrashIcon,
-  WalletIcon,
 } from "@/components/Icons";
 import { ListenerFormModal } from "@/components/ListenerFormModal";
 import { LogsPanel } from "@/components/LogsPanel";
 import { PaymentsPanel } from "@/components/PaymentsPanel";
+import { AnimatedTabs, TabTransition } from "@/components/ui/AnimatedTabs";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { Modal } from "@/components/ui/Modal";
 import { Spinner } from "@/components/ui/Spinner";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { errorMessage } from "@/lib/api";
-import { cn } from "@/lib/cn";
-import { formatDateTime, formatNumber } from "@/lib/format";
+import { formatDateTime, formatNumber, formatRelativeTime } from "@/lib/format";
 import {
   useDeleteListener,
   useListener,
@@ -41,8 +41,9 @@ export function ListenerDetail({ id }: { id: string }) {
   const stop = useStopListener(id);
   const remove = useDeleteListener(id);
 
-  const [tab, setTab] = useState<Tab>("logs");
+  const [tab, setTab] = useState<Tab>("payments");
   const [showEdit, setShowEdit] = useState(false);
+  const [showInfo, setShowInfo] = useState(false);
   const [showDelete, setShowDelete] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -97,29 +98,42 @@ export function ListenerDetail({ id }: { id: string }) {
     {
       label: dict.totalPayments,
       value: formatNumber(listener.payment_count, lang),
-      icon: <WalletIcon className="h-5 w-5" />,
-      tone: "bg-amber-50 text-amber-600",
+      sub: null,
     },
     {
       label: `${dict.totalValue} (${dict.syp})`,
       value: formatNumber(listener.total_value, lang),
-      icon: <WalletIcon className="h-5 w-5" />,
-      tone: "bg-emerald-50 text-emerald-600",
+      sub: null,
     },
     {
       label: dict.totalValueUsd,
-      value: formatNumber(listener.total_usd, lang),
-      icon: <WalletIcon className="h-5 w-5" />,
-      tone: "bg-violet-50 text-violet-600",
+      value: `$${formatNumber(listener.total_usd, lang)}`,
+      sub: null,
     },
     {
-      label: dict.lastActivity,
-      value: listener.last_activity_at
-        ? formatDateTime(listener.last_activity_at, lang)
-        : dict.never,
-      icon: <BotIcon className="h-5 w-5" />,
-      tone: "bg-sky-50 text-sky-600",
+      label: dict.lastPayment,
+      value: listener.last_payment_at
+        ? formatRelativeTime(listener.last_payment_at, lang)
+        : dict.noneYet,
+      sub: listener.last_payment_at
+        ? formatDateTime(listener.last_payment_at, lang)
+        : null,
     },
+  ];
+
+  const infoRows = [
+    {
+      label: dict.username,
+      value: listener.bot_username ? `@${listener.bot_username}` : "—",
+      ltr: true,
+    },
+    {
+      label: dict.channelId,
+      value: String(listener.resolved_chat_id ?? listener.channel_input),
+      ltr: true,
+    },
+    { label: dict.token, value: listener.token_hint, ltr: true },
+    { label: dict.created, value: formatDateTime(listener.created_at, lang), ltr: false },
   ];
 
   return (
@@ -141,24 +155,6 @@ export function ListenerDetail({ id }: { id: string }) {
             <StatusBadge status={listener.status} />
           </div>
 
-          <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-stone-500">
-            {listener.bot_username ? (
-              <span className="inline-flex items-center gap-1.5">
-                <BotIcon className="h-3.5 w-3.5" />
-                @{listener.bot_username}
-              </span>
-            ) : null}
-            <span dir="ltr">{listener.channel_input}</span>
-            <span className="inline-flex items-center gap-1.5">
-              {dict.token}:{" "}
-              <code className="rounded bg-stone-100 px-1.5 py-0.5 font-mono text-[11px] text-stone-600" dir="ltr">
-                {listener.token_hint}
-              </code>
-            </span>
-            <span>
-              {dict.created}: {formatDateTime(listener.created_at, lang)}
-            </span>
-          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -182,6 +178,14 @@ export function ListenerDetail({ id }: { id: string }) {
               : isRunning
                 ? dict.stopListening
                 : dict.startListening}
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowInfo(true)}
+            className="btn btn-secondary"
+          >
+            <InfoIcon className="h-4 w-4" />
+            {dict.botInfo}
           </button>
           <button
             type="button"
@@ -225,52 +229,57 @@ export function ListenerDetail({ id }: { id: string }) {
 
       <div className="mt-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {stats.map((stat) => (
-          <div key={stat.label} className="card flex items-center gap-3.5 p-4">
-            <span
-              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${stat.tone}`}
-            >
-              {stat.icon}
-            </span>
-            <div className="min-w-0">
-              <p className="truncate text-xs font-medium text-stone-400">{stat.label}</p>
-              <p className="mt-0.5 truncate text-lg font-semibold tracking-tight text-stone-900">
-                {stat.value}
-              </p>
-            </div>
+          <div key={stat.label} className="card p-4">
+            <p className="text-xs font-medium text-stone-500">{stat.label}</p>
+            <p className="mt-2 break-words text-[28px] font-semibold leading-none tracking-tight tabular-nums text-stone-900 dark:text-stone-50">
+              <bdi>{stat.value}</bdi>
+            </p>
+            {stat.sub ? (
+              <p className="mt-1.5 text-xs text-stone-500">{stat.sub}</p>
+            ) : null}
           </div>
         ))}
       </div>
 
-      <div className="mt-8 flex items-center gap-1 border-b border-stone-200">
-        {(
-          [
-            { id: "logs" as const, label: dict.logs },
-            { id: "payments" as const, label: dict.payments },
-          ]
-        ).map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            onClick={() => setTab(item.id)}
-            className={cn(
-              "-mb-px border-b-2 px-4 py-2.5 text-sm font-semibold transition",
-              tab === item.id
-                ? "border-emerald-600 text-emerald-700"
-                : "border-transparent text-stone-500 hover:text-stone-800",
-            )}
-          >
-            {item.label}
-          </button>
-        ))}
+      <div className="mt-8">
+        <AnimatedTabs
+          value={tab}
+          onChange={setTab}
+          tabs={[
+            { id: "payments", label: dict.payments },
+            { id: "logs", label: dict.logs },
+          ]}
+        />
       </div>
 
-      <div className="mt-4">
+      <TabTransition tabKey={tab} className="mt-4">
         {tab === "logs" ? (
           <LogsPanel listenerId={listener.id} running={isRunning} />
         ) : (
           <PaymentsPanel listenerId={listener.id} running={isRunning} />
         )}
-      </div>
+      </TabTransition>
+
+      {showInfo ? (
+        <Modal title={dict.botInformation} onClose={() => setShowInfo(false)}>
+          <dl className="space-y-4 text-sm">
+            {infoRows.map((row) => (
+              <div
+                key={row.label}
+                className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1"
+              >
+                <dt className="text-stone-500">{row.label}</dt>
+                <dd
+                  dir={row.ltr ? "ltr" : undefined}
+                  className="min-w-0 break-all text-end font-mono text-stone-900"
+                >
+                  {row.value}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </Modal>
+      ) : null}
 
       {showEdit ? (
         <ListenerFormModal
