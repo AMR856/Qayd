@@ -16,3 +16,14 @@ class UserOut(BaseModel):
     email: str
     is_active: bool
     created_at: datetime
+
+# # 1. Check key validity and account status
+
+
+# # 2. Test a minimal chat completion
+# curl -i https://openrouter.ai/api/v1/chat/completions \
+#   -H "Authorization: Bearer $OPENROUTER_API_KEY" \
+#   -H "Content-Type: application/json" \
+#   -H "HTTP-Referer: https://localhost" \
+#   -H "X-Title: ParserTest" \
+#   -d '{"model":"openrouter/free","messages":[{"role":"user","content":"Reply with OK"}]}'

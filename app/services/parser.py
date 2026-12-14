@@ -22,6 +22,20 @@ USD_RE = re.compile(
     r")(?![\w])",
     re.IGNORECASE,
 )
+CURRENCY_WORDS_RE = re.compile(
+    r"(?<![\w])(?:"
+    r"(?:ال)?لير(?:ة|ات)(?:\s*(?:ال)?(?:سورية|سوري|سوريا|سوريه))?"
+    r"|ل\.?\s*س\.?"
+    r"|SYP|USD|دولار|\$"
+    r")(?![\w])",
+    re.IGNORECASE,
+)
+
+
+def clean_description(text: str) -> str:
+    cleaned = CURRENCY_WORDS_RE.sub(" ", str(text or ""))
+    cleaned = re.sub(r"\s+", " ", cleaned)
+    return cleaned.strip(" \t+،,;؛/-")
 REFUND_RE = re.compile(
     r"(?:تم\s+)?(?:ترجيع|إرجاع|ارجاع|مرتجع)\s*"
     r"(?P<currency>\$|دولار|USD)?\s*"
@@ -164,7 +178,7 @@ class MessageParser:
         except (TypeError, ValueError):
             self._context_time = 0.0
 
-    def parse(self, message: str) -> list[PaymentData]:
+    def parse(self, message: str, default_month: int | None = None) -> list[PaymentData]:
         text = self._normalize(message)
         payments = []
         context_source = self._current_context_source()
@@ -187,7 +201,7 @@ class MessageParser:
             if self._skip(cleaned):
                 continue
             payments.extend(self._parse_line(cleaned, line_source or context_source))
-        current_month = datetime.now().month
+        current_month = default_month or datetime.now().month
         for payment in payments:
             self._move_person_to_description(payment)
             if not payment.source:
@@ -472,12 +486,11 @@ class MessageParser:
     def _extract_description(self, text):
         text = MONTH_RE.sub(" ", text)
         text = AMOUNT_RE.sub(" ", text)
-        text = text.replace("تسديد", " ")
         text = text.replace("(", " ").replace(")", " ")
         parts = re.split(r"\s*\+\s*|[،,]", text)
         labels = []
         for part in parts:
-            part = re.sub(r"\s+", " ", part).strip(" .-:؛;/")
+            part = clean_description(part.strip(" .-:؛;/"))
             if part and part not in labels:
                 labels.append(part)
         return " + ".join(labels)

@@ -16,6 +16,7 @@ from app.models.listener import BotListener, ListenerStatus
 from app.models.log import ListenerLog, LogKind, LogLevel
 from app.models.payment import Payment
 from app.models.user import User
+from app.services.ai_parser import AIParser
 from app.services.parser import MessageParser
 from app.services.telegram import TelegramClient, TelegramError
 
@@ -60,6 +61,7 @@ class Runtime:
     client: TelegramClient
     parser: MessageParser
     last_update_id: int | None
+    ai_parser: AIParser | None = None
     stop_event: asyncio.Event = field(default_factory=asyncio.Event)
     task: asyncio.Task | None = None
     last_transient_log: float = 0.0
@@ -77,6 +79,7 @@ class PollerManager:
         self._runtimes: dict[uuid.UUID, Runtime] = {}
         self._lock = asyncio.Lock()
         self._retention_task: asyncio.Task | None = None
+        self._ai_parser = AIParser(settings)
 
     async def startup(self) -> None:
         async with self._session_factory() as session:
@@ -91,7 +94,7 @@ class PollerManager:
             running_ids = list(result.all())
         for listener_id in running_ids:
             try:
-                await self.start_listener(listener_id)
+                await self.start_listener(listener_id, resumed=True)
             except ListenerStartError as error:
                 logger.warning("Could not resume listener %s: %s", listener_id, error.message)
         if self._settings.log_retention_days > 0:
@@ -106,7 +109,7 @@ class PollerManager:
         for runtime in list(self._runtimes.values()):
             await self._stop_runtime(runtime)
 
-    async def start_listener(self, listener_id: uuid.UUID) -> None:
+    async def start_listener(self, listener_id: uuid.UUID, *, resumed: bool = False) -> None:
         async with self._lock:
             existing = self._runtimes.get(listener_id)
             if existing is not None and existing.task and not existing.task.done():
@@ -118,7 +121,7 @@ class PollerManager:
             async with self._session_factory() as session:
                 listener = await session.get(BotListener, listener_id)
                 if listener is None:
-                    raise ListenerStartError("Listener not found", code="not_found")
+                    raise ListenerStartError("Channel not found", code="not_found")
                 token = decrypt_token(listener.token_encrypted)
                 channel_input = listener.channel_input
                 last_update_id = listener.last_update_id
@@ -174,7 +177,7 @@ class PollerManager:
                 async with self._session_factory() as session:
                     listener = await session.get(BotListener, listener_id)
                     if listener is None:
-                        raise ListenerStartError("Listener not found", code="not_found")
+                        raise ListenerStartError("Channel not found", code="not_found")
                     listener.status = ListenerStatus.RUNNING
                     listener.resolved_chat_id = chat_id
                     listener.chat_title = chat.get("title") or chat.get("username")
@@ -194,7 +197,7 @@ class PollerManager:
             except Exception as error:
                 await client.close()
                 logger.exception("Unexpected error starting listener %s", listener_id)
-                message = "Could not start the listener. Check the bot token and channel."
+                message = "Could not start tracking. Check the bot token and channel."
                 await self._apply_error(listener_id, message)
                 raise ListenerStartError(message, code="unexpected_error") from error
 
@@ -207,10 +210,15 @@ class PollerManager:
                 client=client,
                 parser=parser,
                 last_update_id=skipped_to,
+                ai_parser=self._ai_parser,
             )
             runtime.task = asyncio.create_task(self._poll_loop(runtime))
             self._runtimes[listener_id] = runtime
-            await self._log_event(listener_id, LogLevel.INFO, "Listener started")
+            await self._log_event(
+                listener_id,
+                LogLevel.INFO,
+                "Tracking resumed" if resumed else "Tracking started",
+            )
 
     async def stop_listener(self, listener_id: uuid.UUID) -> None:
         async with self._lock:
@@ -225,7 +233,7 @@ class PollerManager:
                 listener.last_error = None
                 listener.last_error_at = None
                 await session.commit()
-            await self._log_event(listener_id, LogLevel.INFO, "Listener stopped")
+            await self._log_event(listener_id, LogLevel.INFO, "Tracking stopped")
 
     async def _stop_runtime(self, runtime: Runtime) -> None:
         runtime.stop_event.set()
@@ -324,6 +332,10 @@ class PollerManager:
 
         message_id = message.get("message_id")
         base_state = runtime.parser.snapshot()
+        parse_error: Exception | None = None
+        ai_error: Exception | None = None
+        payments = []
+
         if is_edit and message_id is not None:
             async with self._session_factory() as session:
                 stored_state = await session.scalar(
@@ -335,16 +347,12 @@ class PollerManager:
                 )
             if stored_state:
                 runtime.parser.restore(stored_state)
-
         state_before = runtime.parser.snapshot()
-        parse_error: Exception | None = None
-        payments = []
         try:
             payments = runtime.parser.parse(text)
         except Exception as error:
             parse_error = error
             logger.exception("Parser error for listener %s", runtime.listener_id)
-
         snapshot = runtime.parser.snapshot()
         if is_edit:
             runtime.parser.restore(base_state)
@@ -359,6 +367,27 @@ class PollerManager:
         message_date = None
         if message.get("date"):
             message_date = datetime.fromtimestamp(int(message["date"]), tz=UTC)
+
+        if (
+            not valid
+            and runtime.ai_parser is not None
+            and runtime.ai_parser.enabled
+        ):
+            try:
+                ai_payments = await runtime.ai_parser.parse(
+                    text, default_month=message_date.month if message_date else None
+                )
+            except Exception as error:
+                ai_error = error
+                logger.warning(
+                    "AI parser failed for listener %s: %s", runtime.listener_id, error
+                )
+            else:
+                valid = [
+                    payment
+                    for payment in ai_payments
+                    if runtime.parser.validate(payment)[0]
+                ]
 
         async with self._session_factory() as session:
             listener = await session.get(BotListener, runtime.listener_id)
@@ -511,6 +540,15 @@ class PollerManager:
                         text=(
                             f"Failed to parse {'edited ' if is_edit else ''}message: {parse_error}"
                         ),
+                    )
+                )
+            if ai_error is not None:
+                session.add(
+                    ListenerLog(
+                        listener_id=runtime.listener_id,
+                        kind=LogKind.EVENT,
+                        level=LogLevel.WARNING,
+                        text=f"AI parser failed: {ai_error}"[:2000],
                     )
                 )
 

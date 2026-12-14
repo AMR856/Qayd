@@ -72,8 +72,11 @@ class ListenerOut(BaseModel):
     created_at: datetime
     updated_at: datetime
     payment_count: int = 0
+# 
     total_value: float = 0.0
     total_usd: float = 0.0
+    payments_today: int = 0
+    last_payment_at: datetime | None = None
     last_activity_at: datetime | None = None
 
 

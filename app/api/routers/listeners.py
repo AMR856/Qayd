@@ -1,5 +1,5 @@
 ﻿import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, HTTPException, Request, status
 from sqlalchemy import case, func, select
@@ -28,6 +28,8 @@ def _to_out(
     payment_count: int = 0,
     total_value: float = 0.0,
     total_usd: float = 0.0,
+    payments_today: int = 0,
+    last_payment_at: datetime | None = None,
     last_activity_at: datetime | None = None,
 ) -> ListenerOut:
     # Return a ListenerOut instance populated with the listener's data and computed statistics
@@ -47,14 +49,19 @@ def _to_out(
         payment_count=payment_count,
         total_value=total_value,
         total_usd=total_usd,
+        payments_today=payments_today,
+        last_payment_at=last_payment_at,
         last_activity_at=last_activity_at,
     )
 
 
 # Helper function to query aggregate statistics for a specific listener:
-# total payments parsed, totals per currency, and the latest log timestamp
-async def _stats(session, listener_id: uuid.UUID) -> tuple[int, float, float, datetime | None]:
-    # Query to count total payments and sum their values per currency for the given listener
+# totals per currency, today's count, latest payment, and latest log timestamp
+async def _stats(
+    session, listener_id: uuid.UUID
+) -> tuple[int, float, float, int, datetime | None, datetime | None]:
+    today_start = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    # Query to count total payments, sum values per currency, and find the latest payment
     payment_row = (
         await session.execute(
             select(
@@ -65,6 +72,10 @@ async def _stats(session, listener_id: uuid.UUID) -> tuple[int, float, float, da
                 func.coalesce(
                     func.sum(case((Payment.currency == "USD", Payment.value), else_=0)), 0
                 ),
+                func.coalesce(
+                    func.sum(case((Payment.received_at >= today_start, 1), else_=0)), 0
+                ),
+                func.max(Payment.received_at),
             ).where(Payment.listener_id == listener_id)
         )
     ).one()
@@ -77,6 +88,8 @@ async def _stats(session, listener_id: uuid.UUID) -> tuple[int, float, float, da
         int(payment_row[0] or 0),
         float(payment_row[1] or 0),
         float(payment_row[2] or 0),
+        int(payment_row[3] or 0),
+        payment_row[4],
         last_activity,
     )
 
@@ -117,6 +130,7 @@ async def list_listeners(user: CurrentUser, session: SessionDep):
 
     # Extract the IDs of all retrieved listeners to use in subsequent queries for statistics
     ids = [listener.id for listener in listeners]
+    today_start = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
     
     # Batch fetch payment statistics for all retrieved listeners to avoid N+1 query issues
     payment_rows = (
@@ -126,16 +140,27 @@ async def list_listeners(user: CurrentUser, session: SessionDep):
                 Payment.currency,
                 func.count(Payment.id),
                 func.coalesce(func.sum(Payment.value), 0),
+                func.coalesce(
+                    func.sum(case((Payment.received_at >= today_start, 1), else_=0)), 0
+                ),
+                func.max(Payment.received_at),
             )
             .where(Payment.listener_id.in_(ids))
             .group_by(Payment.listener_id, Payment.currency)
         )
     ).all()
-    payments: dict[uuid.UUID, dict[str, float]] = {}
-    for listener_id, currency, count, total in payment_rows:
-        stats = payments.setdefault(listener_id, {"count": 0.0, "SYP": 0.0, "USD": 0.0})
-        stats["count"] += int(count or 0)
-        stats[currency or "SYP"] = stats.get(currency or "SYP", 0.0) + float(total or 0)
+    payments: dict[uuid.UUID, dict[str, float | int | datetime | None]] = {}
+    for listener_id, currency, count, total, today_count, last_payment in payment_rows:
+        stats = payments.setdefault(
+            listener_id,
+            {"count": 0, "SYP": 0.0, "USD": 0.0, "today": 0, "last_payment": None},
+        )
+        stats["count"] = int(stats["count"]) + int(count or 0)
+        key = currency or "SYP"
+        stats[key] = float(stats.get(key, 0.0)) + float(total or 0)
+        stats["today"] = int(stats["today"]) + int(today_count or 0)
+        if last_payment and (stats["last_payment"] is None or last_payment > stats["last_payment"]):
+            stats["last_payment"] = last_payment
     
     # Batch fetch the last activity timestamp for all retrieved listeners
     log_rows = (
@@ -152,8 +177,10 @@ async def list_listeners(user: CurrentUser, session: SessionDep):
         _to_out(
             listener,
             payment_count=int(payments.get(listener.id, {}).get("count", 0)),
-            total_value=payments.get(listener.id, {}).get("SYP", 0.0),
-            total_usd=payments.get(listener.id, {}).get("USD", 0.0),
+            total_value=float(payments.get(listener.id, {}).get("SYP", 0.0)),
+            total_usd=float(payments.get(listener.id, {}).get("USD", 0.0)),
+            payments_today=int(payments.get(listener.id, {}).get("today", 0)),
+            last_payment_at=payments.get(listener.id, {}).get("last_payment"),
             last_activity_at=activity.get(listener.id),
         )
         for listener in listeners
@@ -194,7 +221,7 @@ async def create_listener(payload: ListenerCreate, user: CurrentUser, session: S
             listener_id=listener.id,
             kind=LogKind.EVENT,
             level=LogLevel.INFO,
-            text="Listener created",
+            text="Channel added",
         )
     )
     await session.commit()
@@ -206,12 +233,16 @@ async def create_listener(payload: ListenerCreate, user: CurrentUser, session: S
 @router.get("/{listener_id}", response_model=ListenerOut)
 async def get_listener(listener: OwnedListener, session: SessionDep):
     # 'listener' is automatically fetched and verified by the 'OwnedListener' dependency
-    count, total, total_usd, activity = await _stats(session, listener.id)
+    count, total, total_usd, today, last_payment, activity = await _stats(
+        session, listener.id
+    )
     return _to_out(
         listener,
         payment_count=count,
         total_value=total,
         total_usd=total_usd,
+        payments_today=today,
+        last_payment_at=last_payment,
         last_activity_at=activity,
     )
 
@@ -223,7 +254,7 @@ async def update_listener(payload: ListenerUpdate, listener: OwnedListener, sess
     if listener.status == ListenerStatus.RUNNING:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Stop the listener before editing it",
+            detail="Stop tracking before editing it",
         )
         
     fields = payload.model_fields_set
@@ -275,12 +306,16 @@ async def update_listener(payload: ListenerUpdate, listener: OwnedListener, sess
 
     await session.commit()
     await session.refresh(listener)
-    count, total, total_usd, activity = await _stats(session, listener.id)
+    count, total, total_usd, today, last_payment, activity = await _stats(
+        session, listener.id
+    )
     return _to_out(
         listener,
         payment_count=count,
         total_value=total,
         total_usd=total_usd,
+        payments_today=today,
+        last_payment_at=last_payment,
         last_activity_at=activity,
     )
 
@@ -310,12 +345,16 @@ async def start_listener(listener: OwnedListener, request: Request, session: Ses
         ) from error
         
     await session.refresh(listener)
-    count, total, total_usd, activity = await _stats(session, listener.id)
+    count, total, total_usd, today, last_payment, activity = await _stats(
+        session, listener.id
+    )
     return _to_out(
         listener,
         payment_count=count,
         total_value=total,
         total_usd=total_usd,
+        payments_today=today,
+        last_payment_at=last_payment,
         last_activity_at=activity,
     )
 
@@ -328,11 +367,15 @@ async def stop_listener(listener: OwnedListener, request: Request, session: Sess
     await manager.stop_listener(listener.id)
     
     await session.refresh(listener)
-    count, total, total_usd, activity = await _stats(session, listener.id)
+    count, total, total_usd, today, last_payment, activity = await _stats(
+        session, listener.id
+    )
     return _to_out(
         listener,
         payment_count=count,
         total_value=total,
         total_usd=total_usd,
+        payments_today=today,
+        last_payment_at=last_payment,
         last_activity_at=activity,
     )

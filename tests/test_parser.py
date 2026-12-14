@@ -35,9 +35,18 @@ class BasicParsingTests(ParserTestCase):
     def test_value_first_without_description(self):
         self.assert_single("1000 علي محمد شهر 10", 1000, "علي محمد", "", 10)
 
-    def test_tasdeed_description_dropped(self):
+    def test_tasdeed_description_kept(self):
         self.assert_single(
-            "1850 عمرو محمد مهدي النص تسديد شهر 11", 1850, "عمرو محمد مهدي النص", "", 11
+            "1850 عمرو محمد مهدي النص تسديد شهر 11",
+            1850,
+            "عمرو محمد مهدي النص",
+            "تسديد",
+            11,
+        )
+
+    def test_tasdeed_description_kept_with_value_first(self):
+        self.assert_single(
+            "1350 محمد عصام تسديد شهر 11", 1350, "محمد عصام", "تسديد", 11
         )
 
     def test_attached_digit_in_name_is_kept(self):
@@ -65,7 +74,11 @@ class BasicParsingTests(ParserTestCase):
 
     def test_thousands_separator(self):
         self.assert_single(
-            "O�OU.US O�O�O� OU,O_USU+ 1,850 U?OO�U^O�Oc O'U�O� 10", 1850, "O�OU.US O�O�O� OU,O_USU+", "U?OO�U^O�Oc", 10
+            "عمرو محمد مهدي النص 1,850 فاتورة شهر 10",
+            1850,
+            "عمرو محمد مهدي النص",
+            "فاتورة",
+            10,
         )
 
     def test_large_thousands_separator(self):
@@ -86,6 +99,15 @@ class BasicParsingTests(ParserTestCase):
 
     def test_plus_description(self):
         self.assert_single("علي 1000 فاتورة + باقة شهر 10", 1000, "علي", "فاتورة + باقة", 10)
+
+    def test_currency_words_are_not_in_description(self):
+        self.assert_single(
+            "علاء لطيفة 300 ليرة سوري تسديد + باقات شهر 4",
+            300,
+            "علاء لطيفة",
+            "تسديد + باقات",
+            4,
+        )
 
     def test_parentheses_breakdown(self):
         self.assert_single(
@@ -168,7 +190,7 @@ class BasicParsingTests(ParserTestCase):
             "1850 عمرو محمد مهدي النص تسديد",
             1850,
             "عمرو محمد مهدي النص",
-            "",
+            "تسديد",
             datetime.now().month,
         )
 

@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 # Define Pydantic models for log output and pagination
@@ -21,3 +21,11 @@ class LogOut(BaseModel):
 class LogPage(BaseModel):
     items: list[LogOut]
     next_before_id: int | None
+
+
+class LogDeleteRequest(BaseModel):
+    ids: list[int] = Field(min_length=1)
+
+
+class LogDeleteResult(BaseModel):
+    deleted: int

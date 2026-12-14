@@ -19,6 +19,18 @@ class DummyClient:
         return None
 
 
+class DummyAIParser:
+    enabled = True
+
+    def __init__(self, payments):
+        self.payments = payments
+        self.calls = 0
+
+    async def parse(self, text, default_month=None):
+        self.calls += 1
+        return list(self.payments)
+
+
 async def make_listener() -> uuid.UUID:
     token = bot_token("P")
     async with SessionLocal() as session:
@@ -115,6 +127,44 @@ async def test_process_update_creates_log_and_payments():
     assert sum(float(payment.value) for payment in payments) == 3000.0
     assert len(logs) == 2
     assert listener.last_update_id == 2
+
+
+async def test_ai_parser_is_used_when_builtin_finds_nothing():
+    from app.services.parser import PaymentData
+
+    listener_id = await make_listener()
+    manager = PollerManager(SessionLocal, get_settings())
+    ai = DummyAIParser(
+        [
+            PaymentData(
+                value=900,
+                name="سمير",
+                description="اشتراك",
+                month=12,
+                source="كاش",
+            )
+        ]
+    )
+    runtime = Runtime(
+        listener_id=listener_id,
+        token="token",
+        resolved_chat_id=-1001234567890,
+        client=DummyClient(),
+        parser=MessageParser(),
+        last_update_id=None,
+        ai_parser=ai,
+    )
+
+    await manager._process_update(runtime, update(1, "سمير جدد اشتراكه الشهري"))
+
+    async with SessionLocal() as session:
+        payments = list(
+            (await session.scalars(select(Payment).where(Payment.listener_id == listener_id))).all()
+        )
+    assert ai.calls == 1
+    assert len(payments) == 1
+    assert payments[0].name == "سمير"
+    assert float(payments[0].value) == 900.0
 
 
 async def test_other_chat_is_ignored_but_offset_advances():
