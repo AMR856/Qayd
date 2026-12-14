@@ -3,7 +3,6 @@ from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy import (
-    JSON,
     BigInteger,
     DateTime,
     ForeignKey,
@@ -64,10 +63,6 @@ class Payment(Base):
     # the payment was actually sent in the chat.
     message_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
-    # Name of the custom pattern that produced this payment. Null means the
-    # built-in/default parser handled the message.
-    pattern_name: Mapped[str | None] = mapped_column(String(100))
-
     # The monetary amount of the payment, stored as a precise decimal
     # with up to 14 total digits and 2 decimal places.
     value: Mapped[Decimal] = mapped_column(Numeric(14, 2))
@@ -92,9 +87,6 @@ class Payment(Base):
 
     # Distinguishes regular payments from money returned to the customer (refunds).
     kind: Mapped[str] = mapped_column(String(16), default="payment", server_default="payment")
-
-    # Extra values captured by user-defined patterns for custom Excel columns.
-    extra: Mapped[dict | None] = mapped_column(JSON)
 
     # SQLAlchemy ORM relationship linking this payment back to its parent BotListener instance.
     listener: Mapped["BotListener"] = relationship(back_populates="payments")  # noqa: F821

@@ -10,7 +10,6 @@ from app.api.routers import (
     health,
     listeners,
     logs,
-    patterns,
     payments,
     whatsapp,
 )
@@ -58,8 +57,6 @@ app.include_router(auth.router, prefix="/api")
 app.include_router(listeners.router, prefix="/api")
 app.include_router(logs.router, prefix="/api")
 app.include_router(payments.router, prefix="/api")
-app.include_router(patterns.router, prefix="/api")
-app.include_router(patterns.preview_router, prefix="/api")
 app.include_router(whatsapp.router, prefix="/api")
 app.include_router(health.router, prefix="/api")
 

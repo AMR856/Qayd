@@ -1,29 +1,20 @@
-import uuid
 from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from app.schemas.pattern import ExportColumn, PatternProfileUpdate
 
-
-class WhatsAppProfileCreate(PatternProfileUpdate):
-    name: str = Field(default="Profile 1", min_length=1, max_length=100)
-
-
-class WhatsAppProfileUpdate(PatternProfileUpdate):
-    pass
-
-
-class CopyFromListenerRequest(BaseModel):
-    name: str | None = Field(default=None, max_length=100)
+class ExportColumn(BaseModel):
+    key: str
+    header: str
+    field: str | None = None
+    default: str | None = None
 
 
 class WhatsAppRow(BaseModel):
     date: datetime | None = None
     sender: str = Field(default="", max_length=255)
     raw: str = Field(default="", max_length=20000)
-    pattern: str | None = Field(default=None, max_length=100)
     value: float | None = None
     name: str = Field(default="", max_length=255)
     description: str = Field(default="", max_length=20000)
@@ -31,7 +22,6 @@ class WhatsAppRow(BaseModel):
     source: str = Field(default="", max_length=255)
     currency: str = Field(default="SYP", max_length=8)
     kind: str = Field(default="payment", max_length=16)
-    extra: dict[str, str] = Field(default_factory=dict)
     cells: list[str] = Field(default_factory=list)
 
 
@@ -50,5 +40,4 @@ class WhatsAppParseResponse(BaseModel):
 
 
 class WhatsAppExportRequest(BaseModel):
-    profile_id: uuid.UUID
     rows: list[WhatsAppRow] = Field(default_factory=list)

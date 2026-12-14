@@ -1,4 +1,3 @@
-import re
 from datetime import UTC, datetime
 from io import BytesIO
 from typing import Any
@@ -9,17 +8,24 @@ from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 
 from app.models.payment import Payment
-from app.services.pattern_engine import default_export_columns, resolve_row_value
-
-HEADERS = ["Date", "Value", "Currency", "Name", "Description", "Month", "Source", "Type"]
 
 DANGEROUS_PREFIXES = ("=", "+", "-", "@")
 
-DEFAULT_PATTERN_LABEL = "Default"
-
-SHEET_TITLE_INVALID_RE = re.compile(r"[\\/*?:\[\]\x00-\x1f]")
-SHEET_TITLE_WHITESPACE_RE = re.compile(r"\s+")
-MAX_SHEET_TITLE_LENGTH = 31
+DEFAULT_COLUMNS: list[dict[str, Any]] = [
+    {"key": "date", "header": "Date", "field": "date", "default": None},
+    {"key": "value", "header": "Value", "field": "value", "default": None},
+    {"key": "currency", "header": "Currency", "field": "currency", "default": "SYP"},
+    {"key": "name", "header": "Name", "field": "name", "default": None},
+    {
+        "key": "description",
+        "header": "Description",
+        "field": "description",
+        "default": None,
+    },
+    {"key": "month", "header": "Month", "field": "month", "default": None},
+    {"key": "source", "header": "Source", "field": "source", "default": "كاش"},
+    {"key": "kind", "header": "Type", "field": "kind", "default": "payment"},
+]
 
 COLUMN_WIDTHS = {
     "date": 20,
@@ -33,6 +39,18 @@ COLUMN_WIDTHS = {
     "sender": 24,
     "raw": 40,
 }
+
+
+def default_export_columns() -> list[dict[str, Any]]:
+    return [dict(column) for column in DEFAULT_COLUMNS]
+
+
+def resolve_row_value(row: dict[str, Any], column: dict[str, Any]) -> Any:
+    field = column.get("field") or column.get("key")
+    value = row.get(field)
+    if value is None or value == "":
+        return column.get("default")
+    return value
 
 
 def _safe_text(value) -> str:
@@ -55,7 +73,6 @@ def _excel_datetime(value: datetime | None) -> datetime | None:
 def payment_to_row(payment: Payment) -> dict[str, Any]:
     return {
         "date": payment.message_date or payment.received_at,
-        "pattern": payment.pattern_name,
         "value": float(payment.value),
         "currency": payment.currency or "SYP",
         "name": payment.name,
@@ -63,7 +80,6 @@ def payment_to_row(payment: Payment) -> dict[str, Any]:
         "month": int(payment.month),
         "source": payment.source,
         "kind": payment.kind or "payment",
-        "extra": payment.extra or {},
     }
 
 
@@ -72,38 +88,6 @@ def _column_width(column: dict[str, Any]) -> int:
     if field in COLUMN_WIDTHS:
         return COLUMN_WIDTHS[field]
     return 24
-
-
-def _sheet_title(name: str | None, used: set[str]) -> str:
-    base = (name or DEFAULT_PATTERN_LABEL).strip()
-    base = SHEET_TITLE_INVALID_RE.sub(" ", base)
-    base = SHEET_TITLE_WHITESPACE_RE.sub(" ", base).strip(" '")
-    base = base[:MAX_SHEET_TITLE_LENGTH] or DEFAULT_PATTERN_LABEL
-
-    candidate = base
-    counter = 2
-    while candidate.casefold() in used:
-        suffix = f" ({counter})"
-        candidate = f"{base[: MAX_SHEET_TITLE_LENGTH - len(suffix)].rstrip()}{suffix}"
-        counter += 1
-
-    used.add(candidate.casefold())
-    return candidate
-
-
-def _pattern_buckets(rows: list[dict[str, Any]]) -> list[tuple[str | None, list[dict[str, Any]]]]:
-    buckets: dict[str | None, list[dict[str, Any]]] = {}
-    for row in rows:
-        raw_pattern = row.get("pattern")
-        pattern = str(raw_pattern).strip() if raw_pattern is not None else ""
-        key = pattern or None
-        buckets.setdefault(key, []).append(row)
-
-    ordered: list[tuple[str | None, list[dict[str, Any]]]] = []
-    if None in buckets:
-        ordered.append((None, buckets.pop(None)))
-    ordered.extend(buckets.items())
-    return ordered
 
 
 def _write_sheet(
@@ -149,23 +133,17 @@ def _write_sheet(
 def build_rows_workbook(
     rows: list[dict[str, Any]],
     columns: list[dict[str, Any]] | None = None,
-    pattern_columns: dict[str, list[dict[str, Any]]] | None = None,
+    *,
+    sheet_title: str = "Payments",
 ) -> bytes:
     columns = columns or default_export_columns()
-    pattern_columns = pattern_columns or {}
     workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = sheet_title
 
     header_fill = PatternFill("solid", fgColor="0F766E")
     header_font = Font(bold=True, color="FFFFFF")
-
-    buckets = _pattern_buckets(rows) or [(None, [])]
-    used_titles: set[str] = set()
-    for index, (pattern, bucket_rows) in enumerate(buckets):
-        title = _sheet_title(pattern, used_titles)
-        sheet = workbook.active if index == 0 else workbook.create_sheet()
-        sheet.title = title
-        sheet_columns = (pattern_columns.get(pattern) if pattern else None) or columns
-        _write_sheet(sheet, bucket_rows, sheet_columns, header_fill, header_font)
+    _write_sheet(sheet, rows, columns, header_fill, header_font)
 
     buffer = BytesIO()
     workbook.save(buffer)
@@ -175,10 +153,5 @@ def build_rows_workbook(
 def build_payments_workbook(
     payments: list[Payment],
     columns: list[dict[str, Any]] | None = None,
-    pattern_columns: dict[str, list[dict[str, Any]]] | None = None,
 ) -> bytes:
-    return build_rows_workbook(
-        [payment_to_row(payment) for payment in payments],
-        columns,
-        pattern_columns,
-    )
+    return build_rows_workbook([payment_to_row(payment) for payment in payments], columns)

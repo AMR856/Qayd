@@ -3,15 +3,9 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Literal
 
+from app.services.ai_parser import AIParser
+from app.services.exporter import resolve_row_value
 from app.services.parser import ARABIC_DIGITS, MessageParser, PaymentData
-from app.services.pattern_engine import (
-    compile_patterns,
-    merge_export_columns,
-    normalize_text,
-    parse_compiled_lines,
-    pattern_export_columns,
-    resolve_row_cells,
-)
 
 DateOrder = Literal["dmy", "mdy"]
 
@@ -31,27 +25,25 @@ ANDROID_HEADER_RE = re.compile(
 DATED_LINE_RE = re.compile(r"^(?:\[)?\d{1,4}[/.-]\d{1,2}[/.-]\d{1,4}[,\u060c]?")
 
 WHATSAPP_DEFAULT_COLUMNS: list[dict[str, Any]] = [
-    {"key": "date", "header": "Date", "source": "field", "field": "date", "default": None},
-    {"key": "sender", "header": "Sender", "source": "field", "field": "sender", "default": None},
-    {"key": "value", "header": "Value", "source": "field", "field": "value", "default": None},
+    {"key": "date", "header": "Date", "field": "date", "default": None},
+    {"key": "sender", "header": "Sender", "field": "sender", "default": None},
+    {"key": "value", "header": "Value", "field": "value", "default": None},
     {
         "key": "currency",
         "header": "Currency",
-        "source": "field",
         "field": "currency",
         "default": "SYP",
     },
-    {"key": "name", "header": "Name", "source": "field", "field": "name", "default": None},
+    {"key": "name", "header": "Name", "field": "name", "default": None},
     {
         "key": "description",
         "header": "Description",
-        "source": "field",
         "field": "description",
         "default": None,
     },
-    {"key": "month", "header": "Month", "source": "field", "field": "month", "default": None},
-    {"key": "source", "header": "Source", "source": "field", "field": "source", "default": "كاش"},
-    {"key": "kind", "header": "Type", "source": "field", "field": "kind", "default": "payment"},
+    {"key": "month", "header": "Month", "field": "month", "default": None},
+    {"key": "source", "header": "Source", "field": "source", "default": "كاش"},
+    {"key": "kind", "header": "Type", "field": "kind", "default": "payment"},
 ]
 
 
@@ -108,6 +100,13 @@ def clean_text(value: str) -> str:
 
 def normalize_digits(value: str) -> str:
     return value.replace("\u066c", ",").replace("\u066b", ".").translate(ARABIC_DIGITS)
+
+
+def normalize_text(value: str) -> str:
+    text = normalize_digits(value)
+    text = INVISIBLE_RE.sub("", text)
+    text = SPACE_RE.sub(" ", text)
+    return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
 def whatsapp_default_columns() -> list[dict[str, Any]]:
@@ -305,53 +304,59 @@ def _add_error(errors: list[str], message: str) -> None:
         errors.append(message)
 
 
-def process_whatsapp_export(
+def _cell_text(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, datetime):
+        return value.strftime("%Y-%m-%d %H:%M:%S")
+    return str(value)
+
+
+async def process_whatsapp_export(
     text: str,
     *,
-    patterns: list[dict[str, Any]] | None = None,
-    export_columns: list[dict[str, Any]] | None = None,
-    fallback_to_default: bool = True,
+    ai_parser: AIParser | None = None,
     date_order: DateOrder | None = None,
 ) -> WhatsAppProcessingResult:
     exported = parse_whatsapp_export(text, date_order=date_order)
-    columns = export_columns or whatsapp_default_columns()
-    pattern_columns = pattern_export_columns(patterns)
-    display_columns = merge_export_columns(columns, list(pattern_columns.values()))
+    columns = whatsapp_default_columns()
     errors = list(exported.errors)
 
-    try:
-        compiled_patterns = compile_patterns(patterns or [])
-    except ValueError as error:
-        _add_error(errors, str(error))
-        compiled_patterns = []
-        fallback_to_default = True
-
-    rows: list[dict[str, Any]] = []
-    unmatched_messages = 0
+    parser = MessageParser()
+    parsed_by_message: list[list[PaymentData]] = []
+    ai_batch: list[tuple[int, WhatsAppMessage]] = []
 
     for message in exported.messages:
-        custom_payments: list[PaymentData] = []
-        if compiled_patterns:
-            custom_result = parse_compiled_lines(
-                message.body,
-                compiled_patterns,
-                default_month=message.date.month,
-                export_columns=columns,
-            )
-            custom_payments = custom_result.payments
-            for error in custom_result.errors:
-                _add_error(errors, error)
-
-        payments = custom_payments
-        if not payments and fallback_to_default and message.body.strip():
-            parser = MessageParser()
+        payments: list[PaymentData] = []
+        if message.body.strip():
             try:
                 parsed = parser.parse(message.body, default_month=message.date.month)
             except Exception as error:
                 _add_error(errors, f"Built-in parser failed: {error}")
                 parsed = []
             payments = [payment for payment in parsed if parser.validate(payment)[0]]
+        parsed_by_message.append(payments)
+        if not payments and message.body.strip():
+            ai_batch.append((len(parsed_by_message) - 1, message))
 
+    if ai_batch and ai_parser is not None and ai_parser.enabled:
+        try:
+            ai_results = await ai_parser.parse_many(
+                [message.body for _, message in ai_batch],
+                [message.date.month for _, message in ai_batch],
+            )
+        except Exception as error:
+            _add_error(errors, f"AI parser failed: {error}")
+            ai_results = []
+        for (message_index, _), payments in zip(ai_batch, ai_results, strict=False):
+            parsed_by_message[message_index] = [
+                payment for payment in payments if parser.validate(payment)[0]
+            ]
+
+    rows: list[dict[str, Any]] = []
+    unmatched_messages = 0
+
+    for message, payments in zip(exported.messages, parsed_by_message, strict=True):
         if not payments:
             if message.body.strip():
                 unmatched_messages += 1
@@ -362,7 +367,6 @@ def process_whatsapp_export(
                 "date": message.date,
                 "sender": message.sender,
                 "raw": message.body,
-                "pattern": payment.pattern_name,
                 "value": payment.value,
                 "name": payment.name,
                 "description": payment.description,
@@ -370,9 +374,10 @@ def process_whatsapp_export(
                 "source": payment.source,
                 "currency": payment.currency,
                 "kind": payment.kind,
-                "extra": payment.extra,
             }
-            row["cells"] = resolve_row_cells(row, display_columns)
+            row["cells"] = [
+                _cell_text(resolve_row_value(row, column)) for column in columns
+            ]
             rows.append(row)
 
     total_syp = sum(float(row["value"]) for row in rows if row["currency"] == "SYP")
@@ -380,7 +385,7 @@ def process_whatsapp_export(
 
     return WhatsAppProcessingResult(
         rows=rows,
-        columns=display_columns,
+        columns=columns,
         message_count=len(exported.messages),
         row_count=len(rows),
         unmatched_messages=unmatched_messages,

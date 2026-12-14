@@ -1,6 +1,6 @@
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 
 CONTEXT_TTL_SECONDS = 10 * 60
@@ -22,6 +22,20 @@ USD_RE = re.compile(
     r")(?![\w])",
     re.IGNORECASE,
 )
+CURRENCY_WORDS_RE = re.compile(
+    r"(?<![\w])(?:"
+    r"(?:ال)?لير(?:ة|ات)(?:\s*(?:ال)?(?:سورية|سوري|سوريا|سوريه))?"
+    r"|ل\.?\s*س\.?"
+    r"|SYP|USD|دولار|\$"
+    r")(?![\w])",
+    re.IGNORECASE,
+)
+
+
+def clean_description(text: str) -> str:
+    cleaned = CURRENCY_WORDS_RE.sub(" ", str(text or ""))
+    cleaned = re.sub(r"\s+", " ", cleaned)
+    return cleaned.strip(" \t+،,;؛/-")
 REFUND_RE = re.compile(
     r"(?:تم\s+)?(?:ترجيع|إرجاع|ارجاع|مرتجع)\s*"
     r"(?P<currency>\$|دولار|USD)?\s*"
@@ -114,8 +128,6 @@ class PaymentData:
     source: str = ""
     currency: str = "SYP"
     kind: str = "payment"
-    extra: dict[str, str] = field(default_factory=dict)
-    pattern_name: str | None = None
 
 
 class MessageParser:
@@ -135,7 +147,6 @@ class MessageParser:
                 "source": self._pending.source,
                 "currency": self._pending.currency,
                 "kind": self._pending.kind,
-                "extra": self._pending.extra,
             }
         return {
             "pending": pending,
@@ -150,7 +161,6 @@ class MessageParser:
         self._pending = None
         if isinstance(pending, dict):
             try:
-                extra = pending.get("extra")
                 self._pending = PaymentData(
                     value=float(pending["value"]),
                     name=str(pending["name"]),
@@ -159,7 +169,6 @@ class MessageParser:
                     source=str(pending.get("source") or ""),
                     currency=str(pending.get("currency") or "SYP"),
                     kind=str(pending.get("kind") or "payment"),
-                    extra=dict(extra) if isinstance(extra, dict) else {},
                 )
             except (KeyError, TypeError, ValueError):
                 self._pending = None
@@ -481,7 +490,7 @@ class MessageParser:
         parts = re.split(r"\s*\+\s*|[،,]", text)
         labels = []
         for part in parts:
-            part = re.sub(r"\s+", " ", part).strip(" .-:؛;/")
+            part = clean_description(part.strip(" .-:؛;/"))
             if part and part not in labels:
                 labels.append(part)
         return " + ".join(labels)

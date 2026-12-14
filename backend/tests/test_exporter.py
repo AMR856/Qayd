@@ -2,96 +2,61 @@ from io import BytesIO
 
 from openpyxl import load_workbook
 
-from app.services.exporter import build_rows_workbook
+from app.services.exporter import build_rows_workbook, default_export_columns
 
 
-def column(
-    key,
-    header,
-    *,
-    source="field",
-    field=None,
-    default=None,
-):
-    return {
-        "key": key,
-        "header": header,
-        "source": source,
-        "field": field,
-        "default": default,
-    }
-
-
-def test_workbook_splits_rows_into_one_sheet_per_pattern():
+def test_workbook_writes_all_rows_to_one_sheet():
     rows = [
-        {"pattern": None, "value": 10, "name": "Default row"},
-        {"pattern": "Pattern 1", "value": 20, "name": "First pattern"},
-        {"pattern": "Pattern 2", "value": 30, "name": "Second pattern"},
-        {"pattern": "Pattern 1", "value": 40, "name": "First pattern again"},
+        {"value": 10, "name": "First row", "month": 10, "currency": "SYP"},
+        {"value": 20, "name": "Second row", "month": 10, "currency": "USD"},
     ]
 
     workbook = load_workbook(BytesIO(build_rows_workbook(rows)))
 
-    assert workbook.sheetnames == ["Default", "Pattern 1", "Pattern 2"]
-    assert workbook["Default"].max_row == 2
-    assert workbook["Pattern 1"].max_row == 3
-    assert workbook["Pattern 2"].max_row == 2
-    assert [
-        workbook["Pattern 1"].cell(row=row, column=4).value for row in range(2, 4)
-    ] == ["First pattern", "First pattern again"]
-
-
-def test_workbook_sanitizes_and_deduplicates_pattern_sheet_titles():
-    rows = [
-        {"pattern": "a/b", "value": 1, "name": "One"},
-        {"pattern": "a:b", "value": 2, "name": "Two"},
-        {"pattern": "a?b", "value": 3, "name": "Three"},
+    assert workbook.sheetnames == ["Payments"]
+    sheet = workbook["Payments"]
+    assert [cell.value for cell in sheet[1]] == [
+        "Date",
+        "Value",
+        "Currency",
+        "Name",
+        "Description",
+        "Month",
+        "Source",
+        "Type",
     ]
+    assert sheet.max_row == 3
+    assert [sheet.cell(row=row, column=4).value for row in (2, 3)] == [
+        "First row",
+        "Second row",
+    ]
+
+
+def test_workbook_uses_custom_columns_and_defaults():
+    rows = [{"value": 5, "name": "Legacy", "kind": "refund"}]
+    columns = [
+        {"key": "value", "header": "Amount", "field": "value", "default": None},
+        {"key": "currency", "header": "Cur", "field": "currency", "default": "SYP"},
+        {"key": "kind", "header": "Kind", "field": "kind", "default": "payment"},
+    ]
+
+    workbook = load_workbook(BytesIO(build_rows_workbook(rows, columns)))
+
+    sheet = workbook["Payments"]
+    assert [cell.value for cell in sheet[1]] == ["Amount", "Cur", "Kind"]
+    assert [cell.value for cell in sheet[2]] == [5, "SYP", "Refund"]
+
+
+def test_workbook_escapes_formula_like_values():
+    rows = [{"name": "=SUM(A1:A2)", "value": 1}]
 
     workbook = load_workbook(BytesIO(build_rows_workbook(rows)))
 
-    assert workbook.sheetnames == ["a b", "a b (2)", "a b (3)"]
+    assert workbook["Payments"].cell(row=2, column=4).value == "'=SUM(A1:A2)"
 
 
-def test_each_pattern_sheet_uses_its_own_columns():
-    rows = [
-        {"pattern": None, "value": 10, "name": "Default row"},
-        {
-            "pattern": "invoice",
-            "value": 20,
-            "name": "Invoice row",
-            "extra": {"wood": "oak"},
-        },
-    ]
-    default_columns = [
-        column("value", "Value", field="value"),
-        column("name", "Name", field="name"),
-    ]
-    pattern_columns = {
-        "invoice": [
-            column("value", "Amount", field="value"),
-            column("name", "Customer", field="name"),
-            column("wood", "Wood", source="custom"),
-        ]
-    }
+def test_default_columns_are_independent_copies():
+    first = default_export_columns()
+    first[0]["header"] = "Changed"
 
-    workbook = load_workbook(
-        BytesIO(build_rows_workbook(rows, default_columns, pattern_columns))
-    )
-
-    assert [cell.value for cell in workbook["Default"][1]] == ["Value", "Name"]
-    assert [cell.value for cell in workbook["invoice"][1]] == [
-        "Amount",
-        "Customer",
-        "Wood",
-    ]
-    assert workbook["invoice"].cell(row=2, column=3).value == "oak"
-
-
-def test_pattern_without_own_columns_uses_profile_columns():
-    rows = [{"pattern": "legacy", "value": 5, "name": "Legacy"}]
-    columns = [column("value", "Value", field="value")]
-
-    workbook = load_workbook(BytesIO(build_rows_workbook(rows, columns, {})))
-
-    assert [cell.value for cell in workbook["legacy"][1]] == ["Value"]
+    assert default_export_columns()[0]["header"] == "Date"

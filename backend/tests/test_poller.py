@@ -10,7 +10,6 @@ from app.models.log import ListenerLog
 from app.models.payment import Payment
 from app.models.user import User
 from app.services.parser import MessageParser
-from app.services.pattern_engine import compile_patterns, default_export_columns
 from app.services.poller import PollerManager, Runtime
 from tests.conftest import bot_token
 
@@ -18,6 +17,18 @@ from tests.conftest import bot_token
 class DummyClient:
     async def close(self):
         return None
+
+
+class DummyAIParser:
+    enabled = True
+
+    def __init__(self, payments):
+        self.payments = payments
+        self.calls = 0
+
+    async def parse(self, text, default_month=None):
+        self.calls += 1
+        return list(self.payments)
 
 
 async def make_listener() -> uuid.UUID:
@@ -113,15 +124,27 @@ async def test_process_update_creates_log_and_payments():
         listener = await session.get(BotListener, listener_id)
     assert len(payments) == 2
     assert {payment.name for payment in payments} == {"علي", "محمد"}
-    assert {payment.pattern_name for payment in payments} == {None}
     assert sum(float(payment.value) for payment in payments) == 3000.0
     assert len(logs) == 2
     assert listener.last_update_id == 2
 
 
-async def test_custom_pattern_name_is_stored_with_payment():
+async def test_ai_parser_is_used_when_builtin_finds_nothing():
+    from app.services.parser import PaymentData
+
     listener_id = await make_listener()
     manager = PollerManager(SessionLocal, get_settings())
+    ai = DummyAIParser(
+        [
+            PaymentData(
+                value=900,
+                name="سمير",
+                description="اشتراك",
+                month=12,
+                source="كاش",
+            )
+        ]
+    )
     runtime = Runtime(
         listener_id=listener_id,
         token="token",
@@ -129,34 +152,19 @@ async def test_custom_pattern_name_is_stored_with_payment():
         client=DummyClient(),
         parser=MessageParser(),
         last_update_id=None,
-        patterns=compile_patterns(
-            [
-                {
-                    "name": "invoice",
-                    "template": "{amount} {description}",
-                    "fields": [
-                        {"placeholder": "amount", "target": "value", "type": "number"},
-                        {
-                            "placeholder": "description",
-                            "target": "description",
-                            "type": "text",
-                        },
-                    ],
-                }
-            ]
-        ),
-        export_columns=default_export_columns(),
-        fallback_to_default=False,
+        ai_parser=ai,
     )
 
-    await manager._process_update(runtime, update(1, "550 فاتورة نجارة"))
+    await manager._process_update(runtime, update(1, "سمير جدد اشتراكه الشهري"))
 
     async with SessionLocal() as session:
         payments = list(
             (await session.scalars(select(Payment).where(Payment.listener_id == listener_id))).all()
         )
+    assert ai.calls == 1
     assert len(payments) == 1
-    assert payments[0].pattern_name == "invoice"
+    assert payments[0].name == "سمير"
+    assert float(payments[0].value) == 900.0
 
 
 async def test_other_chat_is_ignored_but_offset_advances():

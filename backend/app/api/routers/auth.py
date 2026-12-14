@@ -11,7 +11,10 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 
 def _set_auth_cookie(response: Response, user: User) -> None:
+
+    # Set an authentication cookie for the user after successful login
     settings = get_settings()
+    # Create an access token for the user and set it as an HTTP-only cookie in the response
     token = create_access_token(user.id, user.token_version)
     response.set_cookie(
         key="access_token",
@@ -26,8 +29,12 @@ def _set_auth_cookie(response: Response, user: User) -> None:
 
 @router.post("/login", response_model=UserOut)
 async def login(payload: LoginRequest, response: Response, session: SessionDep):
+    # Validate user credentials and set authentication cookie
     email = payload.email.lower()
+    # Query the database for the user with the provided email
     user = await session.scalar(select(User).where(User.email == email))
+
+    # Check if the user exists and if the provided password matches the stored password hash
     if user is None or not verify_password(payload.password, user.password_hash):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password"
@@ -42,6 +49,7 @@ async def login(payload: LoginRequest, response: Response, session: SessionDep):
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 async def logout(response: Response):
+    # Clear the authentication cookie to log the user out
     response.delete_cookie("access_token", path="/")
 
 

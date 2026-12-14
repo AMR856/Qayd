@@ -52,7 +52,7 @@ async def get_owned_listener(
 ) -> BotListener:
     listener = await session.get(BotListener, listener_id)
     if listener is None or listener.user_id != user.id:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Listener not found")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Channel not found")
     return listener
 
 

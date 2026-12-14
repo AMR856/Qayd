@@ -1,4 +1,3 @@
-import { AppShell } from "@/components/AppShell";
 import { ListenerDetail } from "@/components/ListenerDetail";
 
 export default async function ListenerPage({
@@ -7,9 +6,5 @@ export default async function ListenerPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  return (
-    <AppShell>
-      <ListenerDetail id={id} />
-    </AppShell>
-  );
+  return <ListenerDetail id={id} />;
 }

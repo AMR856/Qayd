@@ -31,6 +31,18 @@ class Settings(BaseSettings):
 
     whatsapp_max_upload_mb: int = Field(default=40, ge=1, le=200)
 
+    openrouter_api_key: str = ""
+
+    openrouter_model: str = "meta/muse-ember-1.1:free"
+
+    openrouter_base_url: str = "https://openrouter.ai/api/v1"
+
+    openrouter_timeout_seconds: float = Field(default=30.0, gt=0)
+
+    openrouter_site_url: str = ""
+
+    openrouter_app_name: str = "Qayd"
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]

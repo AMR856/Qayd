@@ -5,9 +5,10 @@ from a secret admin page, then users connect a Telegram bot to a channel, start 
 listener, watch live logs, browse the parsed payments, and export the matching rows to
 Excel on demand. Public sign-ups are disabled.
 
-Each listener can have its own parsing patterns, each with its own Excel columns. A separate
-WhatsApp page parses exported `.txt` chats entirely in memory, previews the payments, and
-exports them to Excel without storing the imported rows.
+Every message is parsed by the built-in Arabic parser first. If it finds no payment, the
+message is sent to an AI model through OpenRouter as a fallback. A separate WhatsApp page
+parses exported `.txt` chats (with the same AI fallback) and exports the rows to Excel
+without storing the imported data.
 
 The Telegram traffic is very light: one long-polling loop per listener, no webhooks, and
 no background workers beyond the FastAPI process.
@@ -78,9 +79,9 @@ docker compose down -v       # stop and delete the database volume
 ```
 
 If it is the very first deploy, the backend runs `alembic upgrade head` automatically
-before starting. The parser-profile migrations only add tables and nullable columns
-(`payments.extra`, `payments.pattern_name`); back up the database before upgrading an
-existing deployment.
+before starting. Migration `0006` removes the old pattern/profile tables and payment
+columns; back up the database before upgrading an existing deployment. AI parsing is
+optional: leave `OPENROUTER_API_KEY` empty to rely only on the built-in parser.
 
 ## How it works
 
@@ -100,26 +101,21 @@ existing deployment.
 - Every received relevant message and every lifecycle event is written to
   `listener_logs`. Logs older than `LOG_RETENTION_DAYS` (default 7) are pruned.
 - Parsed payments are stored in `payments` and kept indefinitely.
-- Each listener can have a parser profile: ordered message templates, placeholders mapped
-  to payment fields or custom keys, default values, and a configurable Excel column list.
-  Every pattern can also define its own column list; that list is used for the pattern's
-  worksheet on export, while the profile-level list is used for the built-in parser and
-  for patterns that do not define their own columns. Profiles apply to new messages;
-  changing a profile does not rewrite stored payments. A profile can be copied to another
-  listener in the same account; profiles and their patterns use sequential default names
-  such as `Profile 1` and `Pattern 1`.
-- The built-in Arabic parser remains the fallback unless it is disabled on a profile.
-  Number fields accept Arabic digits, thousands separators, and words such as `الف`;
-  custom captured values are kept in `payments.extra` and exported with the payment.
+- The built-in Arabic parser runs on every message. It accepts Arabic digits, thousands
+  separators, and words such as `الف`, and recognises Syrian pound and USD amounts,
+  bundles, balance top-ups, day differences, and refunds.
+- If the built-in parser produces no valid payment, the raw message is sent to an
+  OpenRouter model configured by `OPENROUTER_API_KEY` and `OPENROUTER_MODEL`. The AI
+  returns structured payment fields (value, name, description, month, source, currency,
+  kind), which are validated before being stored. If OpenRouter is not configured or the
+  request fails, the message is logged and skipped as before.
 - Excel export is generated on request from the current filters; nothing is written to
-  Excel during listening. Rows are split into one worksheet per parser pattern (the
-  `Default` sheet holds rows parsed by the built-in parser), so each sheet only contains
-  the payments produced by that pattern. Each worksheet uses that pattern's own Excel
-  columns; patterns without their own columns use the profile-level columns.
+  Excel during listening. All rows go to a single `Payments` worksheet using the default
+  export columns.
 - The WhatsApp page accepts iOS or Android chat exports, detects the date order (or uses
-  an explicit day/month or month/day setting), applies the selected WhatsApp profile, and
-  can copy patterns from any Telegram listener profile. Uploaded files and parsed rows are
-  never stored in the database.
+  an explicit day/month or month/day setting), parses each message with the built-in
+  parser, and falls back to AI for unmatched messages in batches. Uploaded files and
+  parsed rows are never stored in the database.
 
 ### API
 
@@ -137,14 +133,7 @@ All routes are under `/api`:
 | `GET /listeners/{id}/logs`                                  | Cursor-paginated logs                                    |
 | `DELETE /listeners/{id}/logs/{log_id}`                      | Remove a stored message and its payments                 |
 | `GET /listeners/{id}/payments`                              | Filtered, paginated payments                             |
-| `GET /listeners/{id}/payments/export.xlsx`                  | Excel export using the listener's columns                |
-| `GET/PUT/DELETE /listeners/{id}/parser-profile`             | Listener pattern profile                                 |
-| `POST /listeners/{id}/parser-profile/copy`                  | Copy another listener profile into this listener         |
-| `GET /patterns/profiles`                                    | List pattern profiles owned by the current account       |
-| `POST /patterns/preview`                                    | Preview patterns against sample message text            |
-| `GET/POST /whatsapp/profiles`                               | WhatsApp pattern profiles                                |
-| `GET/PUT/DELETE /whatsapp/profiles/{id}`                    | Edit or delete a WhatsApp profile                        |
-| `POST /whatsapp/profiles/{id}/copy-from-listener/{listener_id}` | Copy patterns from a Telegram listener               |
+| `GET /listeners/{id}/payments/export.xlsx`                  | Excel export of the filtered payments                    |
 | `POST /whatsapp/parse`                                      | Parse an uploaded WhatsApp export (multipart)            |
 | `POST /whatsapp/export.xlsx`                                | Export parsed WhatsApp rows to Excel                     |
 | `GET /health`                                               | Backend + database health                                |
@@ -222,6 +211,10 @@ directly.
 | `CORS_ORIGINS`                                            | `http://localhost:3000`               | Only needed for direct API calls                |
 | `TELEGRAM_POLL_TIMEOUT`                                   | `30`                                  | Long-poll timeout, seconds                      |
 | `WHATSAPP_MAX_UPLOAD_MB`                                  | `40`                                  | Maximum WhatsApp export size                    |
+| `OPENROUTER_API_KEY`                                      | empty                                   | Enables AI fallback parsing when set             |
+| `OPENROUTER_MODEL`                                        | `openai/gpt-4o-mini`                    | OpenRouter model used for AI fallback            |
+| `OPENROUTER_BASE_URL`                                     | `https://openrouter.ai/api/v1`          | OpenRouter-compatible API base URL               |
+| `OPENROUTER_TIMEOUT_SECONDS`                              | `30`                                    | AI request timeout                               |
 | `BACKEND_PORT` / `FRONTEND_PORT`                        | `8000` / `3000`                     | Published Docker ports                          |
 
 ## Security and operations
@@ -252,15 +245,15 @@ backend/
     api/          FastAPI routers and dependencies
     core/         settings and security helpers
     db/           SQLAlchemy base/session
-    models/       users, listeners, payments, logs, parser profiles
+    models/       users, listeners, payments, logs
     schemas/      request/response models
-    services/     Telegram client, poller manager, parsers, pattern engine, exporter
+    services/     Telegram client, poller manager, parsers, AI fallback, exporter
   alembic/        migration environment and schema revisions
-  tests/          auth, listener, logs/payments/export, patterns, WhatsApp tests
+  tests/          auth, listener, logs/payments/export, AI parser, WhatsApp tests
 frontend/
   app/            login, dashboard, listener detail, WhatsApp, secret admin page
-  components/     UI, forms, logs, payments, pattern editor, WhatsApp import
-  lib/            API client, hooks, i18n, formatting, pattern helpers
+  components/     UI, forms, logs, payments, WhatsApp import
+  lib/            API client, hooks, i18n, theme, formatting
 legacy/           original script, logs, and payments.xlsx (reference only)
 ```
 

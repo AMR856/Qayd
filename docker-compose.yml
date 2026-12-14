@@ -26,6 +26,11 @@ services:
       ADMIN_SECRET: ${ADMIN_SECRET:?Set ADMIN_SECRET in .env}
       LOG_RETENTION_DAYS: ${LOG_RETENTION_DAYS:-7}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+      WHATSAPP_MAX_UPLOAD_MB: ${WHATSAPP_MAX_UPLOAD_MB:-40}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      OPENROUTER_MODEL: ${OPENROUTER_MODEL:-openai/gpt-4o-mini}
+      OPENROUTER_BASE_URL: ${OPENROUTER_BASE_URL:-https://openrouter.ai/api/v1}
+      OPENROUTER_TIMEOUT_SECONDS: ${OPENROUTER_TIMEOUT_SECONDS:-30}
     depends_on:
       db:
         condition: service_healthy

@@ -23,6 +23,8 @@ export type Listener = {
   payment_count: number;
   total_value: number;
   total_usd: number;
+  payments_today: number;
+  last_payment_at: string | null;
   last_activity_at: string | null;
 };
 
@@ -46,6 +48,10 @@ export type LogPage = {
   next_before_id: number | null;
 };
 
+export type LogDeleteResult = {
+  deleted: number;
+};
+
 export type PaymentCurrency = "SYP" | "USD";
 export type PaymentKind = "payment" | "refund";
 
@@ -58,8 +64,6 @@ export type Payment = {
   description: string | null;
   month: number;
   source: string;
-  pattern: string | null;
-  extra: Record<string, string> | null;
   received_at: string;
   message_date: string | null;
 };
@@ -91,77 +95,11 @@ export type ListenerPayload = {
   bot_token?: string;
 };
 
-export type PatternType = "number" | "text" | "word" | "month";
-
-export type PatternField = {
-  placeholder: string;
-  target: string;
-  type: PatternType;
-};
-
-export type PatternDefinition = {
-  name: string;
-  template: string;
-  fields: PatternField[];
-  defaults: Record<string, string>;
-  enabled: boolean;
-  export_columns: ExportColumn[];
-};
-
-export type ExportColumnSource = "field" | "custom" | "constant";
-
 export type ExportColumn = {
   key: string;
   header: string;
-  source: ExportColumnSource;
   field: string | null;
   default: string | null;
-};
-
-export type ParserProfile = {
-  id: string;
-  listener_id: string | null;
-  kind: "telegram" | "whatsapp";
-  name: string;
-  patterns: PatternDefinition[];
-  export_columns: ExportColumn[];
-  fallback_to_default: boolean;
-  created_at: string;
-  updated_at: string;
-};
-
-export type PatternProfilePayload = {
-  name: string;
-  patterns: PatternDefinition[];
-  export_columns: ExportColumn[];
-  fallback_to_default: boolean;
-};
-
-export type PatternPreviewRow = {
-  value: number;
-  name: string;
-  description: string;
-  month: number;
-  source: string;
-  currency: PaymentCurrency;
-  kind: PaymentKind;
-  extra: Record<string, string>;
-  pattern: string | null;
-  cells: string[];
-};
-
-export type PatternPreviewGroup = {
-  pattern: string | null;
-  columns: ExportColumn[];
-  rows: PatternPreviewRow[];
-};
-
-export type PatternPreviewResponse = {
-  rows: PatternPreviewRow[];
-  groups: PatternPreviewGroup[];
-  unmatched_lines: string[];
-  errors: string[];
-  columns: ExportColumn[];
 };
 
 export type DateOrder = "dmy" | "mdy";
@@ -170,7 +108,6 @@ export type WhatsAppRow = {
   date: string | null;
   sender: string;
   raw: string;
-  pattern: string | null;
   value: number | null;
   name: string;
   description: string;
@@ -178,7 +115,6 @@ export type WhatsAppRow = {
   source: string;
   currency: PaymentCurrency;
   kind: PaymentKind;
-  extra: Record<string, string>;
   cells: string[];
 };
 

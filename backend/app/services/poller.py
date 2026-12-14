@@ -14,16 +14,10 @@ from app.core.config import Settings
 from app.core.security import decrypt_token
 from app.models.listener import BotListener, ListenerStatus
 from app.models.log import ListenerLog, LogKind, LogLevel
-from app.models.parser_profile import ParserProfile
 from app.models.payment import Payment
 from app.models.user import User
+from app.services.ai_parser import AIParser
 from app.services.parser import MessageParser
-from app.services.pattern_engine import (
-    CompiledPattern,
-    PatternError,
-    compile_patterns,
-    parse_compiled_lines,
-)
 from app.services.telegram import TelegramClient, TelegramError
 
 logger = logging.getLogger(__name__)
@@ -67,9 +61,7 @@ class Runtime:
     client: TelegramClient
     parser: MessageParser
     last_update_id: int | None
-    patterns: list[CompiledPattern] = field(default_factory=list)
-    export_columns: list[dict] = field(default_factory=list)
-    fallback_to_default: bool = True
+    ai_parser: AIParser | None = None
     stop_event: asyncio.Event = field(default_factory=asyncio.Event)
     task: asyncio.Task | None = None
     last_transient_log: float = 0.0
@@ -87,6 +79,7 @@ class PollerManager:
         self._runtimes: dict[uuid.UUID, Runtime] = {}
         self._lock = asyncio.Lock()
         self._retention_task: asyncio.Task | None = None
+        self._ai_parser = AIParser(settings)
 
     async def startup(self) -> None:
         async with self._session_factory() as session:
@@ -101,7 +94,7 @@ class PollerManager:
             running_ids = list(result.all())
         for listener_id in running_ids:
             try:
-                await self.start_listener(listener_id)
+                await self.start_listener(listener_id, resumed=True)
             except ListenerStartError as error:
                 logger.warning("Could not resume listener %s: %s", listener_id, error.message)
         if self._settings.log_retention_days > 0:
@@ -116,7 +109,7 @@ class PollerManager:
         for runtime in list(self._runtimes.values()):
             await self._stop_runtime(runtime)
 
-    async def start_listener(self, listener_id: uuid.UUID) -> None:
+    async def start_listener(self, listener_id: uuid.UUID, *, resumed: bool = False) -> None:
         async with self._lock:
             existing = self._runtimes.get(listener_id)
             if existing is not None and existing.task and not existing.task.done():
@@ -128,19 +121,11 @@ class PollerManager:
             async with self._session_factory() as session:
                 listener = await session.get(BotListener, listener_id)
                 if listener is None:
-                    raise ListenerStartError("Listener not found", code="not_found")
+                    raise ListenerStartError("Channel not found", code="not_found")
                 token = decrypt_token(listener.token_encrypted)
                 channel_input = listener.channel_input
                 last_update_id = listener.last_update_id
                 parser_state = listener.parser_state or {}
-                profile = await session.scalar(
-                    select(ParserProfile).where(ParserProfile.listener_id == listener_id)
-                )
-                profile_patterns = list(profile.patterns or []) if profile else []
-                export_columns = list(profile.export_columns or []) if profile else []
-                fallback_to_default = (
-                    profile.fallback_to_default if profile else True
-                )
 
             client = TelegramClient(token, poll_timeout=self._settings.telegram_poll_timeout)
             try:
@@ -192,7 +177,7 @@ class PollerManager:
                 async with self._session_factory() as session:
                     listener = await session.get(BotListener, listener_id)
                     if listener is None:
-                        raise ListenerStartError("Listener not found", code="not_found")
+                        raise ListenerStartError("Channel not found", code="not_found")
                     listener.status = ListenerStatus.RUNNING
                     listener.resolved_chat_id = chat_id
                     listener.chat_title = chat.get("title") or chat.get("username")
@@ -212,20 +197,12 @@ class PollerManager:
             except Exception as error:
                 await client.close()
                 logger.exception("Unexpected error starting listener %s", listener_id)
-                message = "Could not start the listener. Check the bot token and channel."
+                message = "Could not start tracking. Check the bot token and channel."
                 await self._apply_error(listener_id, message)
                 raise ListenerStartError(message, code="unexpected_error") from error
 
             parser = MessageParser()
             parser.restore(parser_state)
-            try:
-                compiled_patterns = compile_patterns(profile_patterns)
-            except PatternError as error:
-                logger.error(
-                    "Invalid parser profile for listener %s: %s", listener_id, error
-                )
-                compiled_patterns = []
-                fallback_to_default = True
             runtime = Runtime(
                 listener_id=listener_id,
                 token=token,
@@ -233,33 +210,15 @@ class PollerManager:
                 client=client,
                 parser=parser,
                 last_update_id=skipped_to,
-                patterns=compiled_patterns,
-                export_columns=export_columns,
-                fallback_to_default=fallback_to_default,
+                ai_parser=self._ai_parser,
             )
             runtime.task = asyncio.create_task(self._poll_loop(runtime))
             self._runtimes[listener_id] = runtime
-            await self._log_event(listener_id, LogLevel.INFO, "Listener started")
-
-    async def reload_parser_profile(self, listener_id: uuid.UUID) -> None:
-        async with self._session_factory() as session:
-            profile = await session.scalar(
-                select(ParserProfile).where(ParserProfile.listener_id == listener_id)
+            await self._log_event(
+                listener_id,
+                LogLevel.INFO,
+                "Tracking resumed" if resumed else "Tracking started",
             )
-            raw_patterns = list(profile.patterns or []) if profile else []
-            export_columns = list(profile.export_columns or []) if profile else []
-            fallback_to_default = profile.fallback_to_default if profile else True
-        try:
-            compiled_patterns = compile_patterns(raw_patterns)
-        except PatternError as error:
-            logger.error("Invalid parser profile for listener %s: %s", listener_id, error)
-            compiled_patterns = []
-            fallback_to_default = True
-        runtime = self._runtimes.get(listener_id)
-        if runtime is not None:
-            runtime.patterns = compiled_patterns
-            runtime.export_columns = export_columns
-            runtime.fallback_to_default = fallback_to_default
 
     async def stop_listener(self, listener_id: uuid.UUID) -> None:
         async with self._lock:
@@ -274,7 +233,7 @@ class PollerManager:
                 listener.last_error = None
                 listener.last_error_at = None
                 await session.commit()
-            await self._log_event(listener_id, LogLevel.INFO, "Listener stopped")
+            await self._log_event(listener_id, LogLevel.INFO, "Tracking stopped")
 
     async def _stop_runtime(self, runtime: Runtime) -> None:
         runtime.stop_event.set()
@@ -374,47 +333,29 @@ class PollerManager:
         message_id = message.get("message_id")
         base_state = runtime.parser.snapshot()
         parse_error: Exception | None = None
-        pattern_errors: list[str] = []
+        ai_error: Exception | None = None
         payments = []
-        used_custom = False
 
-        if runtime.patterns:
-            pattern_result = parse_compiled_lines(
-                text,
-                runtime.patterns,
-                export_columns=runtime.export_columns,
-            )
-            payments = list(pattern_result.payments)
-            pattern_errors = list(pattern_result.errors)
-            used_custom = bool(payments)
-
-        use_builtin = not used_custom and (
-            runtime.fallback_to_default or not runtime.patterns
-        )
-        if use_builtin:
-            if is_edit and message_id is not None:
-                async with self._session_factory() as session:
-                    stored_state = await session.scalar(
-                        select(ListenerLog.parser_state).where(
-                            ListenerLog.listener_id == runtime.listener_id,
-                            ListenerLog.kind == LogKind.MESSAGE,
-                            ListenerLog.message_id == message_id,
-                        )
+        if is_edit and message_id is not None:
+            async with self._session_factory() as session:
+                stored_state = await session.scalar(
+                    select(ListenerLog.parser_state).where(
+                        ListenerLog.listener_id == runtime.listener_id,
+                        ListenerLog.kind == LogKind.MESSAGE,
+                        ListenerLog.message_id == message_id,
                     )
-                if stored_state:
-                    runtime.parser.restore(stored_state)
-            state_before = runtime.parser.snapshot()
-            try:
-                payments = runtime.parser.parse(text)
-            except Exception as error:
-                parse_error = error
-                logger.exception("Parser error for listener %s", runtime.listener_id)
-            snapshot = runtime.parser.snapshot()
-            if is_edit:
-                runtime.parser.restore(base_state)
-                snapshot = base_state
-        else:
-            state_before = base_state
+                )
+            if stored_state:
+                runtime.parser.restore(stored_state)
+        state_before = runtime.parser.snapshot()
+        try:
+            payments = runtime.parser.parse(text)
+        except Exception as error:
+            parse_error = error
+            logger.exception("Parser error for listener %s", runtime.listener_id)
+        snapshot = runtime.parser.snapshot()
+        if is_edit:
+            runtime.parser.restore(base_state)
             snapshot = base_state
 
         valid = []
@@ -426,6 +367,27 @@ class PollerManager:
         message_date = None
         if message.get("date"):
             message_date = datetime.fromtimestamp(int(message["date"]), tz=UTC)
+
+        if (
+            not valid
+            and runtime.ai_parser is not None
+            and runtime.ai_parser.enabled
+        ):
+            try:
+                ai_payments = await runtime.ai_parser.parse(
+                    text, default_month=message_date.month if message_date else None
+                )
+            except Exception as error:
+                ai_error = error
+                logger.warning(
+                    "AI parser failed for listener %s: %s", runtime.listener_id, error
+                )
+            else:
+                valid = [
+                    payment
+                    for payment in ai_payments
+                    if runtime.parser.validate(payment)[0]
+                ]
 
         async with self._session_factory() as session:
             listener = await session.get(BotListener, runtime.listener_id)
@@ -542,7 +504,6 @@ class PollerManager:
                         message_id=message_id,
                         item_index=index,
                         message_date=message_date,
-                        pattern_name=payment.pattern_name or None,
                         value=value,
                         name=payment.name[:255],
                         description=payment.description or None,
@@ -550,7 +511,6 @@ class PollerManager:
                         source=payment.source or "\u0643\u0627\u0634",
                         currency=payment.currency,
                         kind=payment.kind,
-                        extra=payment.extra or None,
                     )
                 )
 
@@ -582,13 +542,13 @@ class PollerManager:
                         ),
                     )
                 )
-            if pattern_errors:
+            if ai_error is not None:
                 session.add(
                     ListenerLog(
                         listener_id=runtime.listener_id,
                         kind=LogKind.EVENT,
                         level=LogLevel.WARNING,
-                        text="Pattern warning: " + "; ".join(pattern_errors)[:2000],
+                        text=f"AI parser failed: {ai_error}"[:2000],
                     )
                 )
 

@@ -2,11 +2,13 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, status
 from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import OwnedListener, SessionDep
+from app.models.listener import BotListener
 from app.models.log import ListenerLog, LogKind, LogLevel
 from app.models.payment import Payment
-from app.schemas.log import LogOut, LogPage
+from app.schemas.log import LogDeleteRequest, LogDeleteResult, LogOut, LogPage
 
 router = APIRouter(prefix="/listeners", tags=["logs"])
 
@@ -49,6 +51,100 @@ async def get_logs(
     return LogPage(items=items, next_before_id=items[-1].id if has_more and items else None)
 
 
+async def _delete_log_rows(
+    session: AsyncSession,
+    listener: BotListener,
+    rows: list[ListenerLog],
+    *,
+    summarize: bool,
+) -> int:
+    message_count = sum(1 for row in rows if row.kind == LogKind.MESSAGE)
+    message_ids = {
+        row.message_id
+        for row in rows
+        if row.kind == LogKind.MESSAGE and row.message_id is not None
+    }
+    update_ids = {
+        row.update_id
+        for row in rows
+        if row.kind == LogKind.MESSAGE and row.message_id is None and row.update_id is not None
+    }
+
+    for column, values in (
+        (Payment.message_id, message_ids),
+        (Payment.update_id, update_ids),
+    ):
+        items = list(values)
+        for start in range(0, len(items), 500):
+            await session.execute(
+                delete(Payment).where(
+                    Payment.listener_id == listener.id,
+                    column.in_(items[start : start + 500]),
+                )
+            )
+
+    for row in rows:
+        await session.delete(row)
+
+    if summarize and message_count:
+        text = (
+            "Message removed from the app"
+            if message_count == 1
+            else f"{message_count} messages removed from the app"
+        )
+        session.add(
+            ListenerLog(
+                listener_id=listener.id,
+                kind=LogKind.EVENT,
+                level=LogLevel.INFO,
+                text=text,
+            )
+        )
+
+    return len(rows)
+
+
+@router.post("/{listener_id}/logs/bulk-delete", response_model=LogDeleteResult)
+async def bulk_delete_logs(
+    payload: LogDeleteRequest,
+    listener: OwnedListener,
+    session: SessionDep,
+):
+    rows = list(
+        (
+            await session.scalars(
+                select(ListenerLog).where(
+                    ListenerLog.listener_id == listener.id,
+                    ListenerLog.id.in_(set(payload.ids)),
+                )
+            )
+        ).all()
+    )
+    deleted = await _delete_log_rows(session, listener, rows, summarize=True)
+    await session.commit()
+    return LogDeleteResult(deleted=deleted)
+
+
+@router.delete("/{listener_id}/logs", response_model=LogDeleteResult)
+async def clear_logs(
+    listener: OwnedListener,
+    session: SessionDep,
+    kind: Literal["message", "event"] | None = None,
+):
+    query = select(ListenerLog).where(ListenerLog.listener_id == listener.id)
+    if kind is not None:
+        query = query.where(ListenerLog.kind == kind)
+    rows = list((await session.scalars(query)).all())
+    deleted = await _delete_log_rows(
+        session,
+        listener,
+        rows,
+        summarize=kind == "message",
+    )
+    await session.commit()
+    return LogDeleteResult(deleted=deleted)
+
+
 @router.delete("/{listener_id}/logs/{log_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_log(
     log_id: int,
@@ -59,31 +155,5 @@ async def delete_log(
     if log is None or log.listener_id != listener.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Log not found")
 
-    if log.kind == LogKind.MESSAGE:
-        if log.message_id is not None:
-            await session.execute(
-                delete(Payment).where(
-                    Payment.listener_id == listener.id,
-                    Payment.message_id == log.message_id,
-                )
-            )
-        elif log.update_id is not None:
-            await session.execute(
-                delete(Payment).where(
-                    Payment.listener_id == listener.id,
-                    Payment.update_id == log.update_id,
-                )
-            )
-        await session.delete(log)
-        session.add(
-            ListenerLog(
-                listener_id=listener.id,
-                kind=LogKind.EVENT,
-                level=LogLevel.INFO,
-                text="Message removed from the app",
-            )
-        )
-    else:
-        await session.delete(log)
-
+    await _delete_log_rows(session, listener, [log], summarize=True)
     await session.commit()

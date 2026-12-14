@@ -100,6 +100,15 @@ class BasicParsingTests(ParserTestCase):
     def test_plus_description(self):
         self.assert_single("علي 1000 فاتورة + باقة شهر 10", 1000, "علي", "فاتورة + باقة", 10)
 
+    def test_currency_words_are_not_in_description(self):
+        self.assert_single(
+            "علاء لطيفة 300 ليرة سوري تسديد + باقات شهر 4",
+            300,
+            "علاء لطيفة",
+            "تسديد + باقات",
+            4,
+        )
+
     def test_parentheses_breakdown(self):
         self.assert_single(
             "عمار محمود غرز الدين 2850 (1850 فاتورة شهر 10 + 1000 حساب التركيب )",

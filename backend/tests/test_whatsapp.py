@@ -1,9 +1,22 @@
 from datetime import datetime
 
+from app.services.parser import PaymentData
 from app.services.whatsapp import (
     parse_whatsapp_export,
     process_whatsapp_export,
 )
+
+
+class FakeAIParser:
+    enabled = True
+
+    def __init__(self, payments: list[PaymentData]):
+        self.payments = payments
+        self.calls: list[list[str]] = []
+
+    async def parse_many(self, texts, default_months=None):
+        self.calls.append(list(texts))
+        return [list(self.payments) for _ in texts]
 
 
 def test_parse_ios_export_and_infer_date_order():
@@ -33,124 +46,85 @@ def test_parse_android_export_with_arabic_digits():
     assert "550" in parsed.messages[0].body
 
 
-def test_process_with_custom_pattern():
-    text = "[17/11/2026, 9:05:00 PM] Ahmed: 550 فاتورة نجارة\n"
-    patterns = [
-        {
-            "name": "invoice",
-            "template": "{amount} {description}",
-            "fields": [
-                {"placeholder": "amount", "target": "value", "type": "number"},
-                {"placeholder": "description", "target": "description", "type": "text"},
-            ],
-        }
-    ]
+async def test_process_with_builtin_parser():
+    text = "[17/11/2026, 9:05:00 PM] Ahmed: 550 علي فاتورة نجارة\n"
 
-    result = process_whatsapp_export(
-        text,
-        patterns=patterns,
-        fallback_to_default=False,
-        date_order="dmy",
-    )
+    result = await process_whatsapp_export(text, date_order="dmy")
 
     assert result.errors == []
     assert result.message_count == 1
     assert result.row_count == 1
     row = result.rows[0]
     assert row["value"] == 550
-    assert row["pattern"] == "invoice"
     assert row["date"] == datetime(2026, 11, 17, 21, 5)
     assert row["sender"] == "Ahmed"
     assert row["month"] == 11
-    assert row["cells"][0] == "2026-11-17 21:05:00"
-    assert row["cells"][1] == "Ahmed"
-    assert row["cells"][2] == "550.0"
-
-
-def test_process_uses_pattern_columns_for_display_and_cells():
-    text = "[17/11/2026, 9:05:00 PM] Ahmed: 550 oak\n"
-    patterns = [
-        {
-            "name": "wood",
-            "template": "{amount} {wood}",
-            "fields": [
-                {"placeholder": "amount", "target": "value", "type": "number"},
-                {"placeholder": "wood", "target": "wood", "type": "text"},
-            ],
-            "export_columns": [
-                {
-                    "key": "value",
-                    "header": "Amount",
-                    "source": "field",
-                    "field": "value",
-                },
-                {
-                    "key": "wood",
-                    "header": "Wood",
-                    "source": "custom",
-                    "field": None,
-                },
-            ],
-        }
+    assert row["name"] == "علي"
+    assert row["description"] == "فاتورة نجارة"
+    assert [column["key"] for column in result.columns] == [
+        "date",
+        "sender",
+        "value",
+        "currency",
+        "name",
+        "description",
+        "month",
+        "source",
+        "kind",
     ]
 
-    result = process_whatsapp_export(
-        text,
-        patterns=patterns,
-        fallback_to_default=False,
-        date_order="dmy",
+
+async def test_unmatched_message_is_sent_to_ai():
+    text = "[17/11/2026, 9:05:00 PM] Ahmed: أحمد دفع المبلغ المطلوب\n"
+    ai = FakeAIParser(
+        [
+            PaymentData(
+                value=700,
+                name="أحمد",
+                description="دفعة",
+                month=11,
+                source="كاش",
+            )
+        ]
     )
 
-    keys = [column["key"] for column in result.columns]
-    assert keys[:3] == ["date", "sender", "value"]
-    assert "wood" in keys
-    assert result.rows[0]["cells"][keys.index("wood")] == "oak"
+    result = await process_whatsapp_export(text, ai_parser=ai, date_order="dmy")
 
-
-def test_process_falls_back_to_builtin_parser():
-    text = "[17/11/2026, 9:05:00 PM] Ahmed: 550 علي فاتورة نجارة\n"
-
-    result = process_whatsapp_export(text, fallback_to_default=True, date_order="dmy")
-
+    assert ai.calls == [["أحمد دفع المبلغ المطلوب"]]
     assert result.errors == []
     assert result.row_count == 1
-    assert result.rows[0]["name"] == "علي"
-    assert result.rows[0]["description"] == "فاتورة نجارة"
-    assert result.rows[0]["pattern"] is None
+    assert result.unmatched_messages == 0
+    assert result.rows[0]["value"] == 700
+    assert result.rows[0]["name"] == "أحمد"
 
 
-def test_unmatched_message_is_counted():
+async def test_ai_is_not_called_when_builtin_matches():
+    text = "[17/11/2026, 9:05:00 PM] Ahmed: 550 علي فاتورة نجارة\n"
+    ai = FakeAIParser([])
+
+    result = await process_whatsapp_export(text, ai_parser=ai, date_order="dmy")
+
+    assert ai.calls == []
+    assert result.row_count == 1
+
+
+async def test_unmatched_message_is_counted_without_ai():
     text = "[17/11/2026, 9:05:00 PM] Ahmed: hello there\n"
 
-    result = process_whatsapp_export(text, fallback_to_default=True, date_order="dmy")
+    result = await process_whatsapp_export(text, date_order="dmy")
 
     assert result.row_count == 0
     assert result.unmatched_messages == 1
 
 
-def test_multiline_message_keeps_continuation_lines():
+async def test_multiline_message_keeps_continuation_lines():
     text = (
-        "[17/11/2026, 9:05:00 PM] Ahmed: 550 فاتورة نجارة\n"
+        "[17/11/2026, 9:05:00 PM] Ahmed: 550 علي فاتورة نجارة\n"
         "ملاحظة إضافية\n"
         "[18/11/2026, 10:00 AM] Sara: 1350 علي فاتورة\n"
     )
-    patterns = [
-        {
-            "name": "invoice",
-            "template": "{amount} {description}",
-            "fields": [
-                {"placeholder": "amount", "target": "value", "type": "number"},
-                {"placeholder": "description", "target": "description", "type": "text"},
-            ],
-        }
-    ]
 
-    result = process_whatsapp_export(
-        text,
-        patterns=patterns,
-        fallback_to_default=False,
-        date_order="dmy",
-    )
+    result = await process_whatsapp_export(text, date_order="dmy")
 
     assert result.message_count == 2
     assert result.row_count == 2

@@ -17,7 +17,6 @@ NAMING_CONVENTION = {
 def utcnow() -> datetime:
     return datetime.now(UTC)
 
-
 # The foundational base class for all SQLAlchemy ORM models in the application. It applies the custom MetaData with the strict naming convention to all tables inheriting from it.
 class Base(DeclarativeBase):
     metadata = MetaData(naming_convention=NAMING_CONVENTION)
