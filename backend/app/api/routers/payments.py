@@ -47,6 +47,9 @@ def _to_out(payment: Payment) -> PaymentOut:
         source=payment.source,
         received_at=payment.received_at,
         message_date=payment.message_date,
+        update_id=payment.update_id,
+        message_id=payment.message_id,
+        item_index=payment.item_index,
     )
 
 

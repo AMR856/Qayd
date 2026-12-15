@@ -13,6 +13,7 @@ import type {
   Listener,
   ListenerPayload,
   LogDeleteResult,
+  LogDetail,
   LogFilters,
   LogKind,
   LogPage,
@@ -27,6 +28,8 @@ export const queryKeys = {
   listeners: ["listeners"] as const,
   listener: (id: string) => ["listener", id] as const,
   logs: (id: string, filters: LogFilters) => ["logs", id, filters] as const,
+  logDetail: (listenerId: string, logId: number) =>
+    ["log", listenerId, logId] as const,
   payments: (id: string, filters: PaymentFilters, page: number) =>
     ["payments", id, filters, page] as const,
 };
@@ -84,6 +87,19 @@ export function useLogs(
     staleTime: 2_000,
     refetchInterval: autoRefresh ? 3_000 : false,
     refetchIntervalInBackground: false,
+  });
+}
+
+export function useLogDetail(
+  listenerId: string,
+  logId: number | null,
+  enabled = true,
+) {
+  return useQuery({
+    queryKey: queryKeys.logDetail(listenerId, logId ?? 0),
+    queryFn: () => apiFetch<LogDetail>(`/api/listeners/${listenerId}/logs/${logId}`),
+    enabled: Boolean(listenerId && logId) && enabled,
+    staleTime: 2_000,
   });
 }
 

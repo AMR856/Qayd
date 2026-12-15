@@ -8,9 +8,30 @@ from app.api.deps import OwnedListener, SessionDep
 from app.models.listener import BotListener
 from app.models.log import ListenerLog, LogKind, LogLevel
 from app.models.payment import Payment
-from app.schemas.log import LogDeleteRequest, LogDeleteResult, LogOut, LogPage
+from app.schemas.log import (
+    LogDeleteRequest,
+    LogDeleteResult,
+    LogDetailOut,
+    LogOut,
+    LogPage,
+)
+from app.schemas.payment import PaymentOut
 
 router = APIRouter(prefix="/listeners", tags=["logs"])
+
+
+def _log_out(row: ListenerLog) -> LogOut:
+    return LogOut(
+        id=row.id,
+        kind=str(row.kind),
+        level=str(row.level),
+        text=row.text,
+        update_id=row.update_id,
+        message_id=row.message_id,
+        edited_at=row.edited_at,
+        parsed_count=row.parsed_count,
+        created_at=row.created_at,
+    )
 
 
 @router.get("/{listener_id}/logs", response_model=LogPage)
@@ -34,21 +55,53 @@ async def get_logs(
     )
     has_more = len(rows) > limit
     rows = rows[:limit]
-    items = [
-        LogOut(
-            id=row.id,
-            kind=str(row.kind),
-            level=str(row.level),
-            text=row.text,
-            update_id=row.update_id,
-            message_id=row.message_id,
-            edited_at=row.edited_at,
-            parsed_count=row.parsed_count,
-            created_at=row.created_at,
-        )
-        for row in rows
-    ]
+    items = [_log_out(row) for row in rows]
     return LogPage(items=items, next_before_id=items[-1].id if has_more and items else None)
+
+
+@router.get("/{listener_id}/logs/{log_id}", response_model=LogDetailOut)
+async def get_log_detail(
+    log_id: int,
+    listener: OwnedListener,
+    session: SessionDep,
+):
+    log = await session.get(ListenerLog, log_id)
+    if log is None or log.listener_id != listener.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Log not found")
+
+    payments: list[PaymentOut] = []
+    query = select(Payment).where(Payment.listener_id == listener.id)
+    if log.message_id is not None:
+        query = query.where(Payment.message_id == log.message_id)
+    elif log.update_id is not None:
+        query = query.where(Payment.update_id == log.update_id)
+    else:
+        query = None
+    if query is not None:
+        rows = list(
+            (await session.scalars(query.order_by(Payment.item_index, Payment.id))).all()
+        )
+        payments = [
+            PaymentOut(
+                id=row.id,
+                value=float(row.value),
+                currency=row.currency or "SYP",
+                kind=row.kind or "payment",
+                name=row.name,
+                description=row.description,
+                month=row.month,
+                source=row.source,
+                received_at=row.received_at,
+                message_date=row.message_date,
+                update_id=row.update_id,
+                message_id=row.message_id,
+                item_index=row.item_index,
+            )
+            for row in rows
+        ]
+
+    base = _log_out(log)
+    return LogDetailOut(**base.model_dump(), payments=payments)
 
 
 async def _delete_log_rows(

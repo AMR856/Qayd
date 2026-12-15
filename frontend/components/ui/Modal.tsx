@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { XIcon } from "@/components/Icons";
 import { cn } from "@/lib/cn";
@@ -20,8 +21,14 @@ export function Modal({
   size?: "md" | "lg";
 }) {
   const { dict } = useI18n();
+  const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  useEffect(() => {
+    if (!mounted) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") onClose();
     };
@@ -32,11 +39,13 @@ export function Modal({
       document.body.style.overflow = previousOverflow;
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [onClose]);
+  }, [mounted, onClose]);
 
-  return (
+  if (!mounted) return null;
+
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center overflow-y-auto bg-stone-950/40 p-0 backdrop-blur-sm animate-fade-in sm:items-center sm:p-6"
+      className="fixed inset-0 z-[100] flex items-center justify-center overflow-hidden bg-stone-950/40 p-4 backdrop-blur-sm animate-fade-in"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
@@ -46,12 +55,12 @@ export function Modal({
         aria-modal="true"
         aria-label={title}
         className={cn(
-          "w-full animate-scale-in rounded-t-2xl bg-white shadow-soft sm:rounded-2xl",
+          "flex max-h-[calc(100dvh-2rem)] w-full animate-scale-in flex-col overflow-hidden rounded-2xl bg-white shadow-soft",
           size === "lg" ? "sm:max-w-2xl" : "sm:max-w-lg",
         )}
       >
-        <div className="flex items-start justify-between gap-4 border-b border-stone-200 px-5 py-4 sm:px-6">
-          <div>
+        <div className="flex shrink-0 items-start justify-between gap-4 border-b border-stone-200 px-5 py-4 sm:px-6">
+          <div className="min-w-0">
             <h2 className="text-lg font-semibold text-stone-900">{title}</h2>
             {description ? (
               <p className="mt-1 text-sm text-stone-500">{description}</p>
@@ -61,13 +70,16 @@ export function Modal({
             type="button"
             onClick={onClose}
             aria-label={dict.close}
-            className="rounded-lg p-1.5 text-stone-400 transition hover:bg-stone-100 hover:text-stone-600"
+            className="shrink-0 rounded-lg p-1.5 text-stone-400 transition hover:bg-stone-100 hover:text-stone-600"
           >
             <XIcon className="h-5 w-5" />
           </button>
         </div>
-        <div className="px-5 py-5 sm:px-6">{children}</div>
+        <div className="min-h-0 overflow-y-auto overscroll-contain px-5 py-5 sm:px-6">
+          {children}
+        </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

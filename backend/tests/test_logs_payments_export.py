@@ -252,3 +252,24 @@ async def test_log_cursor_pagination(client: AsyncClient):
         params={"limit": 1, "before_id": body["next_before_id"]},
     )
     assert second.json()["items"][0]["id"] < body["items"][0]["id"]
+
+
+async def test_log_detail_includes_parsed_payments(client: AsyncClient):
+    await create_user(client)
+    listener = await create_listener(client, bot_token("K"))
+    await seed_data(listener["id"])
+
+    logs = await client.get(
+        f"/api/listeners/{listener['id']}/logs", params={"kind": "message"}
+    )
+    item = logs.json()["items"][0]
+
+    detail = await client.get(f"/api/listeners/{listener['id']}/logs/{item['id']}")
+    assert detail.status_code == 200
+    body = detail.json()
+    assert body["id"] == item["id"]
+    assert body["text"] == item["text"]
+    assert len(body["payments"]) == 1
+    assert body["payments"][0]["message_id"] == 1
+    assert body["payments"][0]["update_id"] == 1
+    assert body["payments"][0]["item_index"] == 0

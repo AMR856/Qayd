@@ -48,6 +48,10 @@ export type LogPage = {
   next_before_id: number | null;
 };
 
+export type LogDetail = LogItem & {
+  payments: Payment[];
+};
+
 export type LogDeleteResult = {
   deleted: number;
 };
@@ -66,6 +70,9 @@ export type Payment = {
   source: string;
   received_at: string;
   message_date: string | null;
+  update_id: number | null;
+  message_id: number | null;
+  item_index: number;
 };
 
 export type PaymentPage = {

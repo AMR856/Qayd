@@ -10,13 +10,14 @@ import {
   SearchIcon,
   WalletIcon,
 } from "@/components/Icons";
+import { PaymentDetailModal } from "@/components/details/PaymentDetailModal";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { errorMessage } from "@/lib/api";
 import { buildQuery } from "@/lib/api";
 import { formatDateTime, formatMonth, formatNumber } from "@/lib/format";
 import { usePayments } from "@/lib/hooks";
 import { useI18n } from "@/lib/i18n-context";
-import type { PaymentFilters } from "@/lib/types";
+import type { Payment, PaymentFilters } from "@/lib/types";
 
 export function PaymentsPanel({
   listenerId,
@@ -32,6 +33,7 @@ export function PaymentsPanel({
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [page, setPage] = useState(1);
+  const [selectedPayment, setSelectedPayment] = useState<Payment | null>(null);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -246,7 +248,19 @@ export function PaymentsPanel({
                 </thead>
                 <tbody className="divide-y divide-stone-100">
                   {data.items.map((payment) => (
-                    <tr key={payment.id} className="transition hover:bg-stone-50/70">
+                    <tr
+                      key={payment.id}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => setSelectedPayment(payment)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" || event.key === " ") {
+                          event.preventDefault();
+                          setSelectedPayment(payment);
+                        }
+                      }}
+                      className="cursor-pointer transition hover:bg-stone-50/70 focus-visible:bg-stone-50/70 focus-visible:outline-none"
+                    >
                       <td className="whitespace-nowrap px-4 py-3 text-xs text-stone-500">
                         {formatDateTime(payment.received_at, lang)}
                       </td>
@@ -319,6 +333,13 @@ export function PaymentsPanel({
           </>
         )}
       </div>
+
+      {selectedPayment ? (
+        <PaymentDetailModal
+          payment={selectedPayment}
+          onClose={() => setSelectedPayment(null)}
+        />
+      ) : null}
     </div>
   );
 }

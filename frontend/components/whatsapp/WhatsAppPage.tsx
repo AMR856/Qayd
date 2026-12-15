@@ -10,6 +10,7 @@ import {
   UploadIcon,
   XIcon,
 } from "@/components/Icons";
+import { WhatsAppRowDetailModal } from "@/components/details/WhatsAppRowDetailModal";
 import { Spinner } from "@/components/ui/Spinner";
 import { apiFetchBlob, errorMessage } from "@/lib/api";
 import { cn } from "@/lib/cn";
@@ -42,6 +43,7 @@ export function WhatsAppPage() {
   const [senderFilter, setSenderFilter] = useState("");
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [selectedRow, setSelectedRow] = useState<WhatsAppRow | null>(null);
 
   const months = useMemo(() => {
     const values = new Set<number>();
@@ -87,6 +89,7 @@ export function WhatsAppPage() {
     }
     setFile(next);
     setResult(null);
+    setSelectedRow(null);
     setSearch("");
     setMonthFilter("");
     setSenderFilter("");
@@ -102,6 +105,7 @@ export function WhatsAppPage() {
         dateOrder: dateOrder || null,
       });
       setResult(data);
+      setSelectedRow(null);
       setSearch("");
       setMonthFilter("");
       setSenderFilter("");
@@ -434,7 +438,19 @@ export function WhatsAppPage() {
                   </thead>
                   <tbody className="divide-y divide-stone-100">
                     {filteredRows.map((row: WhatsAppRow, index) => (
-                      <tr key={index} className="hover:bg-stone-50/60">
+                      <tr
+                        key={index}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => setSelectedRow(row)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter" || event.key === " ") {
+                            event.preventDefault();
+                            setSelectedRow(row);
+                          }
+                        }}
+                        className="cursor-pointer hover:bg-stone-50/60 focus-visible:bg-stone-50/60 focus-visible:outline-none"
+                      >
                         {row.cells.map((cell, cellIndex) => (
                           <td
                             key={cellIndex}
@@ -452,6 +468,14 @@ export function WhatsAppPage() {
             </div>
           </div>
         </>
+      ) : null}
+
+      {selectedRow ? (
+        <WhatsAppRowDetailModal
+          row={selectedRow}
+          columns={result?.columns ?? []}
+          onClose={() => setSelectedRow(null)}
+        />
       ) : null}
     </div>
   );

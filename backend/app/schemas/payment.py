@@ -15,6 +15,9 @@ class PaymentOut(BaseModel):
     source: str
     received_at: datetime
     message_date: datetime | None
+    update_id: int | None = None
+    message_id: int | None = None
+    item_index: int = 0
 
 
 # Define a Pydantic model for paginated payment output with a list of PaymentOut

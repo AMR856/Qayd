@@ -14,6 +14,7 @@ import {
   TrashIcon,
   XIcon,
 } from "@/components/Icons";
+import { LogDetailModal } from "@/components/details/LogDetailModal";
 import { AnimatedTabs, TabTransition } from "@/components/ui/AnimatedTabs";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -102,6 +103,7 @@ export function LogsPanel({
       return false;
     }
   });
+  const [selectedItem, setSelectedItem] = useState<LogItem | null>(null);
   const [pendingDelete, setPendingDelete] = useState<LogItem | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [selectionMode, setSelectionMode] = useState(false);
@@ -394,8 +396,26 @@ export function LogsPanel({
                     return (
                       <li
                         key={item.id}
+                        role={selectionMode ? undefined : "button"}
+                        tabIndex={selectionMode ? undefined : 0}
+                        onClick={
+                          selectionMode ? undefined : () => setSelectedItem(item)
+                        }
+                        onKeyDown={
+                          selectionMode
+                            ? undefined
+                            : (event) => {
+                                if (event.target !== event.currentTarget) return;
+                                if (event.key === "Enter" || event.key === " ") {
+                                  event.preventDefault();
+                                  setSelectedItem(item);
+                                }
+                              }
+                        }
                         className={cn(
                           "group flex items-center gap-2.5 px-4 py-2",
+                          !selectionMode &&
+                            "cursor-pointer transition hover:bg-stone-50/70 dark:hover:bg-stone-800/50",
                           selectionMode &&
                             selected.has(item.id) &&
                             "bg-emerald-50/60 dark:bg-emerald-950/20",
@@ -449,7 +469,8 @@ export function LogsPanel({
                         {!selectionMode && item.kind === "message" ? (
                           <button
                             type="button"
-                            onClick={() => {
+                            onClick={(event) => {
+                              event.stopPropagation();
                               setDeleteError(null);
                               setPendingDelete(item);
                             }}
@@ -484,6 +505,14 @@ export function LogsPanel({
         </>
       )}
       </TabTransition>
+
+      {selectedItem ? (
+        <LogDetailModal
+          listenerId={listenerId}
+          item={selectedItem}
+          onClose={() => setSelectedItem(null)}
+        />
+      ) : null}
 
       {pendingDelete ? (
         <ConfirmDialog
