@@ -4,9 +4,10 @@ import { useState } from "react";
 
 import { GlobeIcon, ShieldIcon, WalletIcon } from "@/components/Icons";
 import { ThemeToggle } from "@/components/ThemeToggle";
-import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { HoldButton } from "@/components/ui/HoldButton";
 import { Modal } from "@/components/ui/Modal";
 import { Spinner } from "@/components/ui/Spinner";
+import { Switch } from "@/components/ui/Switch";
 import { ApiError, apiFetch, errorMessage } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { formatDate } from "@/lib/format";
@@ -42,7 +43,6 @@ export default function AdminPage() {
   const [editEmail, setEditEmail] = useState("");
   const [emailError, setEmailError] = useState<string | null>(null);
   const [isSavingEmail, setIsSavingEmail] = useState(false);
-  const [deleteTarget, setDeleteTarget] = useState<User | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
@@ -57,7 +57,6 @@ export default function AdminPage() {
     setResetTarget(null);
     setResetPassword("");
     setEmailTarget(null);
-    setDeleteTarget(null);
     setTogglePendingId(null);
   };
 
@@ -228,17 +227,15 @@ export default function AdminPage() {
     }
   };
 
-  const confirmDelete = async () => {
-    if (!deleteTarget) return;
+  const confirmDelete = async (user: User) => {
     setDeleteError(null);
     setIsDeleting(true);
     try {
-      await apiFetch<void>(`/api/admin/users/${deleteTarget.id}`, {
+      await apiFetch<void>(`/api/admin/users/${user.id}`, {
         method: "DELETE",
         headers: { "X-Admin-Secret": secret },
       });
-      setUsers((current) => current.filter((item) => item.id !== deleteTarget.id));
-      setDeleteTarget(null);
+      setUsers((current) => current.filter((item) => item.id !== user.id));
       setNotice(dict.userDeleted);
     } catch (err) {
       if (isAuthError(err)) {
@@ -362,6 +359,12 @@ export default function AdminPage() {
               </p>
             ) : null}
 
+            {deleteError ? (
+              <p className="rounded-xl bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700">
+                {deleteError}
+              </p>
+            ) : null}
+
             <div className="grid gap-6 lg:grid-cols-[0.9fr_1.1fr]">
               <section className="card h-fit p-6">
                 <h2 className="text-lg font-semibold text-stone-900">{dict.createUser}</h2>
@@ -471,27 +474,23 @@ export default function AdminPage() {
                             >
                               {dict.editEmail}
                             </button>
-                            <button
-                              type="button"
-                              className="btn btn-secondary h-8 px-2.5 text-xs"
-                              onClick={() => void toggleActive(user)}
-                              disabled={togglePendingId === user.id}
-                            >
-                              {togglePendingId === user.id ? (
-                                <Spinner className="h-3.5 w-3.5" />
-                              ) : null}
-                              {user.is_active ? dict.deactivate : dict.activate}
-                            </button>
-                            <button
-                              type="button"
+                            <Switch
+                              checked={user.is_active}
+                              pending={togglePendingId === user.id}
+                              onChange={() => void toggleActive(user)}
+                              ariaLabel={
+                                user.is_active ? dict.deactivate : dict.activate
+                              }
+                            />
+                            <HoldButton
+                              onConfirm={() => void confirmDelete(user)}
+                              pending={isDeleting}
                               className="btn btn-danger h-8 px-2.5 text-xs"
-                              onClick={() => {
-                                setDeleteTarget(user);
-                                setDeleteError(null);
-                              }}
+                              title={dict.holdToDelete}
+                              ariaLabel={dict.deleteUser}
                             >
                               {dict.delete}
-                            </button>
+                            </HoldButton>
                           </div>
                         </div>
                       </li>
@@ -604,21 +603,6 @@ export default function AdminPage() {
             </div>
           </form>
         </Modal>
-      ) : null}
-
-      {deleteTarget ? (
-        <ConfirmDialog
-          title={dict.deleteUserTitle}
-          text={`${deleteTarget.email} — ${dict.deleteUserText}`}
-          confirmLabel={dict.deleteUser}
-          pendingLabel={dict.deletingUser}
-          pending={isDeleting}
-          error={deleteError}
-          onConfirm={() => void confirmDelete()}
-          onClose={() => {
-            if (!isDeleting) setDeleteTarget(null);
-          }}
-        />
       ) : null}
     </main>
   );

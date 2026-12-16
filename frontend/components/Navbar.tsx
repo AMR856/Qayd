@@ -9,6 +9,7 @@ import { GlobeIcon, LogoutIcon, WalletIcon } from "@/components/Icons";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { useLogout, useMe } from "@/lib/hooks";
 import { useI18n } from "@/lib/i18n-context";
+import { useFocusTrap } from "@/lib/useFocusTrap";
 
 export function Navbar() {
   const { lang, dict, setLang } = useI18n();
@@ -18,8 +19,24 @@ export function Navbar() {
   const [isSigningOut, setIsSigningOut] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const accountRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const router = useRouter();
   const pathname = usePathname();
+
+  useFocusTrap(menuRef, accountOpen);
+
+  const attachMenu = (node: HTMLDivElement | null) => {
+    menuRef.current = node;
+    if (!node) return;
+    const trigger = triggerRef.current;
+    if (!trigger) return;
+    const triggerRect = trigger.getBoundingClientRect();
+    const menuRect = node.getBoundingClientRect();
+    const originX = triggerRect.left + triggerRect.width / 2 - menuRect.left;
+    const originY = triggerRect.bottom - menuRect.top;
+    node.style.transformOrigin = `${originX}px ${Math.max(originY, 0)}px`;
+  };
 
   useEffect(() => {
     setAccountOpen(false);
@@ -90,9 +107,17 @@ export function Navbar() {
             <span>{nextLanguageLabel}</span>
           </button>
 
+          {accountOpen ? (
+            <div
+              aria-hidden="true"
+              className="fixed inset-0 z-40 animate-fade-in bg-stone-950/30 backdrop-blur-[2px]"
+            />
+          ) : null}
+
           {user ? (
             <div ref={accountRef} className="relative">
               <button
+                ref={triggerRef}
                 type="button"
                 onClick={() => setAccountOpen((open) => !open)}
                 aria-haspopup="menu"
@@ -106,8 +131,9 @@ export function Navbar() {
 
               {accountOpen ? (
                 <div
+                  ref={attachMenu}
                   role="menu"
-                  className="absolute end-0 top-full z-50 mt-2 w-64 overflow-hidden rounded-xl border border-stone-200 bg-white p-1.5 shadow-lg dark:border-stone-800 dark:bg-stone-900"
+                  className="absolute end-0 top-full z-50 mt-2 w-64 animate-menu-in overflow-hidden rounded-xl border border-stone-200 bg-white p-1.5 shadow-lg dark:border-stone-800 dark:bg-stone-900"
                 >
                   <div className="px-3 py-2.5">
                     <p className="text-[11px] font-medium uppercase tracking-wide text-stone-400">

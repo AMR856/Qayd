@@ -3,9 +3,8 @@
 import Link from "next/link";
 import { useState } from "react";
 
-import { PlayIcon, StopIcon } from "@/components/Icons";
-import { Spinner } from "@/components/ui/Spinner";
 import { StatusBadge } from "@/components/ui/StatusBadge";
+import { Switch } from "@/components/ui/Switch";
 import { errorMessage } from "@/lib/api";
 import { formatDate, formatNumber } from "@/lib/format";
 import { useStartListener, useStopListener } from "@/lib/hooks";
@@ -98,46 +97,30 @@ export function ListenerCard({ listener }: { listener: Listener }) {
                 {dict.listenerStoppedHint}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={toggle}
-              disabled={pending}
-              className="btn btn-primary pointer-events-auto h-9 shrink-0 px-3 text-xs"
-            >
-              {pending ? (
-                <Spinner className="h-4 w-4" />
-              ) : (
-                <PlayIcon className="h-4 w-4" />
-              )}
-              {pending ? dict.starting : dict.startListening}
-            </button>
+            <label className="pointer-events-auto flex shrink-0 cursor-pointer items-center gap-2">
+              <Switch
+                checked={false}
+                pending={pending}
+                onChange={toggle}
+                ariaLabel={dict.startListening}
+              />
+              <span className="text-xs font-semibold text-amber-900">
+                {pending ? dict.starting : dict.startListening}
+              </span>
+            </label>
           </div>
         ) : (
-          <button
-            type="button"
-            onClick={toggle}
-            disabled={pending}
-            className={
-              isRunning
-                ? "btn btn-secondary pointer-events-auto h-9 w-full px-3 text-xs"
-                : "btn btn-primary pointer-events-auto h-9 w-full px-3 text-xs"
-            }
-          >
-            {pending ? (
-              <Spinner className="h-4 w-4" />
-            ) : isRunning ? (
-              <StopIcon className="h-4 w-4" />
-            ) : (
-              <PlayIcon className="h-4 w-4" />
-            )}
-            {pending
-              ? isRunning
-                ? dict.stopping
-                : dict.starting
-              : isRunning
-                ? dict.stopListening
-                : dict.startListening}
-          </button>
+          <label className="pointer-events-auto flex cursor-pointer items-center gap-2.5">
+            <Switch
+              checked={isRunning}
+              pending={pending}
+              onChange={toggle}
+              ariaLabel={isRunning ? dict.stopListening : dict.startListening}
+            />
+            <span className="text-sm font-semibold text-stone-700 dark:text-stone-300">
+              {pending ? (isRunning ? dict.stopping : dict.starting) : dict.tracking}
+            </span>
+          </label>
         )}
       </div>
     </article>

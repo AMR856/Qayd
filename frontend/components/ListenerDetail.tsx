@@ -10,17 +10,15 @@ import {
   CheckIcon,
   CopyIcon,
   InfoIcon,
-  PlayIcon,
-  StopIcon,
   TrashIcon,
 } from "@/components/Icons";
 import { LogsPanel } from "@/components/LogsPanel";
 import { PaymentsPanel } from "@/components/PaymentsPanel";
 import { AnimatedTabs, TabTransition } from "@/components/ui/AnimatedTabs";
-import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { HoldButton } from "@/components/ui/HoldButton";
 import { Modal } from "@/components/ui/Modal";
-import { Spinner } from "@/components/ui/Spinner";
 import { StatusBadge } from "@/components/ui/StatusBadge";
+import { Switch } from "@/components/ui/Switch";
 import { errorMessage } from "@/lib/api";
 import { formatDateTime, formatNumber, formatRelativeTime } from "@/lib/format";
 import {
@@ -43,7 +41,6 @@ export function ListenerDetail({ id }: { id: string }) {
 
   const [tab, setTab] = useState<Tab>("payments");
   const [showInfo, setShowInfo] = useState(false);
-  const [showDelete, setShowDelete] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [copiedInfoKey, setCopiedInfoKey] = useState<string | null>(null);
@@ -169,28 +166,18 @@ export function ListenerDetail({ id }: { id: string }) {
 
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={toggle}
-            disabled={pending}
-            className={isRunning ? "btn btn-secondary" : "btn btn-primary"}
-          >
-            {pending ? (
-              <Spinner className="h-4 w-4" />
-            ) : isRunning ? (
-              <StopIcon className="h-4 w-4" />
-            ) : (
-              <PlayIcon className="h-4 w-4" />
-            )}
-            {pending
-              ? isRunning
-                ? dict.stopping
-                : dict.starting
-              : isRunning
-                ? dict.stopListening
-                : dict.startListening}
-          </button>
+        <div className="flex flex-wrap items-center gap-4">
+          <label className="flex cursor-pointer items-center gap-2.5">
+            <Switch
+              checked={isRunning}
+              pending={pending}
+              onChange={toggle}
+              ariaLabel={isRunning ? dict.stopListening : dict.startListening}
+            />
+            <span className="text-sm font-semibold text-stone-700 dark:text-stone-300">
+              {pending ? (isRunning ? dict.stopping : dict.starting) : dict.tracking}
+            </span>
+          </label>
           <button
             type="button"
             onClick={() => setShowInfo(true)}
@@ -199,17 +186,25 @@ export function ListenerDetail({ id }: { id: string }) {
             <InfoIcon className="h-4 w-4" />
             {dict.botInfo}
           </button>
-          <button
-            type="button"
-            onClick={() => {
+          <HoldButton
+            onConfirm={() => {
               setDeleteError(null);
-              setShowDelete(true);
+              remove.mutate(undefined, {
+                onSuccess: () => {
+                  router.replace("/");
+                  router.refresh();
+                },
+                onError: (error) =>
+                  setDeleteError(errorMessage(error, dict.genericError)),
+              });
             }}
-            className="btn btn-ghost text-rose-600 hover:bg-rose-50"
-            title={dict.delete}
+            pending={remove.isPending}
+            className="btn btn-ghost h-9 w-9 p-0 text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40"
+            title={dict.holdToDelete}
+            ariaLabel={dict.holdToDelete}
           >
             <TrashIcon className="h-4 w-4" />
-          </button>
+          </HoldButton>
         </div>
       </div>
 
@@ -226,6 +221,12 @@ export function ListenerDetail({ id }: { id: string }) {
       {actionError ? (
         <p className="mt-4 rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-700">
           {actionError}
+        </p>
+      ) : null}
+
+      {deleteError ? (
+        <p className="mt-4 rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-700">
+          {deleteError}
         </p>
       ) : null}
 
@@ -299,28 +300,6 @@ export function ListenerDetail({ id }: { id: string }) {
             })}
           </dl>
         </Modal>
-      ) : null}
-
-      {showDelete ? (
-        <ConfirmDialog
-          title={dict.confirmDeleteTitle}
-          text={dict.confirmDeleteText}
-          confirmLabel={dict.deleteListener}
-          pendingLabel={dict.deleting}
-          pending={remove.isPending}
-          error={deleteError}
-          onClose={() => setShowDelete(false)}
-          onConfirm={() =>
-            remove.mutate(undefined, {
-              onSuccess: () => {
-                router.replace("/");
-                router.refresh();
-              },
-              onError: (error) =>
-                setDeleteError(errorMessage(error, dict.genericError)),
-            })
-          }
-        />
       ) : null}
     </div>
   );

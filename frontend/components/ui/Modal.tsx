@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { XIcon } from "@/components/Icons";
 import { cn } from "@/lib/cn";
 import { useI18n } from "@/lib/i18n-context";
+import { useFocusTrap } from "@/lib/useFocusTrap";
 
 export function Modal({
   title,
@@ -22,10 +23,13 @@ export function Modal({
 }) {
   const { dict } = useI18n();
   const [mounted, setMounted] = useState(false);
+  const panelRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setMounted(true);
   }, []);
+
+  useFocusTrap(panelRef, mounted);
 
   useEffect(() => {
     if (!mounted) return;
@@ -51,11 +55,13 @@ export function Modal({
       }}
     >
       <div
+        ref={panelRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label={title}
         className={cn(
-          "flex max-h-[calc(100dvh-2rem)] w-full animate-scale-in flex-col overflow-hidden rounded-2xl bg-white shadow-soft",
+          "flex max-h-[calc(100dvh-2rem)] w-full animate-scale-in flex-col overflow-hidden rounded-2xl bg-white shadow-soft focus:outline-none",
           size === "lg" ? "sm:max-w-2xl" : "sm:max-w-lg",
         )}
       >

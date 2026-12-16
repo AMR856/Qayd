@@ -7,11 +7,11 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   DownloadIcon,
-  SearchIcon,
   WalletIcon,
 } from "@/components/Icons";
 import { PaymentDetailModal } from "@/components/details/PaymentDetailModal";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { ExpandSearch } from "@/components/ui/ExpandSearch";
 import { errorMessage } from "@/lib/api";
 import { buildQuery } from "@/lib/api";
 import { formatDateTime, formatMonth, formatNumber } from "@/lib/format";
@@ -88,19 +88,12 @@ export function PaymentsPanel({
             <label className="label" htmlFor="payment-search">
               {dict.searchPayments}
             </label>
-            <div className="relative">
-              <span className="pointer-events-none absolute inset-y-0 start-3 flex items-center text-stone-400">
-                <SearchIcon className="h-4 w-4" />
-              </span>
-              <input
-                id="payment-search"
-                className="input ps-10"
-                value={q}
-                maxLength={100}
-                onChange={(event) => setQ(event.target.value)}
-                placeholder={dict.searchPayments}
-              />
-            </div>
+            <ExpandSearch
+              id="payment-search"
+              value={q}
+              onChange={setQ}
+              placeholder={dict.searchPayments}
+            />
           </div>
 
           <div>
