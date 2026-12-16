@@ -10,12 +10,10 @@ import {
   CheckIcon,
   CopyIcon,
   InfoIcon,
-  PencilIcon,
   PlayIcon,
   StopIcon,
   TrashIcon,
 } from "@/components/Icons";
-import { ListenerFormModal } from "@/components/ListenerFormModal";
 import { LogsPanel } from "@/components/LogsPanel";
 import { PaymentsPanel } from "@/components/PaymentsPanel";
 import { AnimatedTabs, TabTransition } from "@/components/ui/AnimatedTabs";
@@ -44,7 +42,6 @@ export function ListenerDetail({ id }: { id: string }) {
   const remove = useDeleteListener(id);
 
   const [tab, setTab] = useState<Tab>("payments");
-  const [showEdit, setShowEdit] = useState(false);
   const [showInfo, setShowInfo] = useState(false);
   const [showDelete, setShowDelete] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -204,16 +201,6 @@ export function ListenerDetail({ id }: { id: string }) {
           </button>
           <button
             type="button"
-            onClick={() => setShowEdit(true)}
-            disabled={isRunning}
-            title={isRunning ? dict.editRequiresStop : dict.edit}
-            className="btn btn-secondary"
-          >
-            <PencilIcon className="h-4 w-4" />
-            {dict.edit}
-          </button>
-          <button
-            type="button"
             onClick={() => {
               setDeleteError(null);
               setShowDelete(true);
@@ -312,14 +299,6 @@ export function ListenerDetail({ id }: { id: string }) {
             })}
           </dl>
         </Modal>
-      ) : null}
-
-      {showEdit ? (
-        <ListenerFormModal
-          mode="edit"
-          listener={listener}
-          onClose={() => setShowEdit(false)}
-        />
       ) : null}
 
       {showDelete ? (

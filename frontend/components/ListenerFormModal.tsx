@@ -9,7 +9,6 @@ import {
   CopyIcon,
   ExternalLinkIcon,
   SearchIcon,
-  ShieldIcon,
 } from "@/components/Icons";
 import { Modal } from "@/components/ui/Modal";
 import { Spinner } from "@/components/ui/Spinner";
@@ -202,7 +201,6 @@ export function ListenerFormModal({
   return (
     <Modal
       title={mode === "create" ? dict.createListener : dict.editListener}
-      description={mode === "create" ? dict.setupHint : dict.tokenSecurityNote}
       onClose={onClose}
     >
       <form onSubmit={submit} className="space-y-4" noValidate>
@@ -227,7 +225,6 @@ export function ListenerFormModal({
               <ExternalLinkIcon className="h-3.5 w-3.5" />
               {dict.openBotFather}
             </a>
-            <p className="mt-2 text-stone-400 dark:text-stone-500">{dict.botFatherHint}</p>
           </div>
         ) : null}
 
@@ -495,11 +492,6 @@ export function ListenerFormModal({
               {tokenError}
             </p>
           ) : null}
-        </div>
-
-        <div className="flex gap-2.5 rounded-xl bg-stone-50 px-3.5 py-3 text-xs leading-5 text-stone-500">
-          <ShieldIcon className="mt-0.5 h-4 w-4 shrink-0 text-stone-400" />
-          <span>{dict.tokenSecurityNote}</span>
         </div>
 
         {error ? (

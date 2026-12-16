@@ -5,9 +5,8 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
-import { ChatIcon, GlobeIcon, LogoutIcon, WalletIcon } from "@/components/Icons";
+import { GlobeIcon, LogoutIcon, WalletIcon } from "@/components/Icons";
 import { ThemeToggle } from "@/components/ThemeToggle";
-import { cn } from "@/lib/cn";
 import { useLogout, useMe } from "@/lib/hooks";
 import { useI18n } from "@/lib/i18n-context";
 
@@ -21,7 +20,6 @@ export function Navbar() {
   const accountRef = useRef<HTMLDivElement>(null);
   const router = useRouter();
   const pathname = usePathname();
-  const onWhatsapp = pathname.startsWith("/whatsapp");
 
   useEffect(() => {
     setAccountOpen(false);
@@ -77,41 +75,6 @@ export function Navbar() {
             {dict.appName}
           </span>
         </Link>
-
-        <nav className="relative grid shrink-0 grid-cols-2 items-center rounded-xl bg-stone-100 p-0.5 dark:bg-stone-900">
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute bottom-0.5 top-0.5 w-[calc(50%_-_0.25rem)] rounded-lg bg-white shadow-sm transition-[inset-inline-start] duration-300 ease-out dark:bg-stone-800"
-            style={{
-              insetInlineStart: onWhatsapp
-                ? "calc(50% + 0.125rem)"
-                : "0.125rem",
-            }}
-          />
-          <Link
-            href="/"
-            className={cn(
-              "relative z-10 inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors",
-              onWhatsapp
-                ? "text-stone-700 hover:text-stone-900 dark:text-stone-300 dark:hover:text-stone-50"
-                : "text-stone-900 dark:text-stone-100",
-            )}
-          >
-            {dict.navDashboard}
-          </Link>
-          <Link
-            href="/whatsapp"
-            className={cn(
-              "relative z-10 inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors",
-              onWhatsapp
-                ? "text-stone-900 dark:text-stone-100"
-                : "text-stone-700 hover:text-stone-900 dark:text-stone-300 dark:hover:text-stone-50",
-            )}
-          >
-            <ChatIcon className="h-3.5 w-3.5" />
-            {dict.navWhatsapp}
-          </Link>
-        </nav>
 
         <div className="ms-auto flex items-center gap-1.5 sm:gap-2">
           <ThemeToggle className="btn btn-ghost h-9 px-2.5 sm:px-3" />

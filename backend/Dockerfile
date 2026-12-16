@@ -7,7 +7,9 @@ FROM python:3.12-slim
 # - PIP_NO_CACHE_DIR: Disable pip cache to keep the image size small
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PIP_NO_CACHE_DIR=1
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DEFAULT_TIMEOUT=1000 \
+    PIP_RETRIES=10
 
 # Set the working directory inside the container
 WORKDIR /app
@@ -19,7 +21,7 @@ RUN addgroup --system app && adduser --system --ingroup app app
 COPY requirements.txt ./
 
 # Install Python dependencies without caching
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir --timeout 1000 --retries 10 -r requirements.txt
 
 # Copy Alembic migration config, migration scripts, and application source code
 COPY alembic.ini ./

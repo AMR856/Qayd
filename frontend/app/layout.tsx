@@ -10,7 +10,7 @@ import { isTheme, THEME_COOKIE } from "@/lib/theme";
 
 export const metadata: Metadata = {
   title: "Qayd",
-  description: "Track Telegram and WhatsApp payments and export them to Excel.",
+  description: "Track Telegram payments and export them to Excel.",
 };
 
 const THEME_SCRIPT = `(function(){try{var m=document.cookie.match(/(?:^|; )theme=([^;]*)/);var t=m?decodeURIComponent(m[1]):"system";var d=t==="dark"||(t==="system"&&window.matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.classList.toggle("dark",d);document.documentElement.style.colorScheme=d?"dark":"light";}catch(e){}})();`;
