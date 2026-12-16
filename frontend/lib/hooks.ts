@@ -9,6 +9,9 @@ import {
 
 import { apiFetch, buildQuery } from "@/lib/api";
 import type {
+  BotTokenInfo,
+  ChannelCheck,
+  ChannelDiscovery,
   DateOrder,
   Listener,
   ListenerPayload,
@@ -126,6 +129,45 @@ export function usePayments(
     staleTime: 2_000,
     refetchInterval: running ? 3_000 : 15_000,
     refetchIntervalInBackground: false,
+  });
+}
+
+export function useValidateBotToken() {
+  return useMutation({
+    mutationFn: (botToken: string) =>
+      apiFetch<BotTokenInfo>("/api/telegram/validate-token", {
+        method: "POST",
+        body: JSON.stringify({ bot_token: botToken }),
+      }),
+  });
+}
+
+export function useCheckChannel() {
+  return useMutation({
+    mutationFn: ({
+      botToken,
+      channelInput,
+    }: {
+      botToken: string;
+      channelInput: string;
+    }) =>
+      apiFetch<ChannelCheck>("/api/telegram/check-channel", {
+        method: "POST",
+        body: JSON.stringify({
+          bot_token: botToken,
+          channel_input: channelInput,
+        }),
+      }),
+  });
+}
+
+export function useFindChannel() {
+  return useMutation({
+    mutationFn: (botToken: string) =>
+      apiFetch<ChannelDiscovery>("/api/telegram/find-channel", {
+        method: "POST",
+        body: JSON.stringify({ bot_token: botToken }),
+      }),
   });
 }
 

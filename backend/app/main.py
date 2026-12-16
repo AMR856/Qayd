@@ -11,6 +11,7 @@ from app.api.routers import (
     listeners,
     logs,
     payments,
+    telegram,
     whatsapp,
 )
 from app.core.config import get_settings
@@ -55,6 +56,7 @@ app.add_middleware(
 app.include_router(admin.router, prefix="/api")
 app.include_router(auth.router, prefix="/api")
 app.include_router(listeners.router, prefix="/api")
+app.include_router(telegram.router, prefix="/api")
 app.include_router(logs.router, prefix="/api")
 app.include_router(payments.router, prefix="/api")
 app.include_router(whatsapp.router, prefix="/api")

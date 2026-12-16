@@ -102,6 +102,30 @@ export type ListenerPayload = {
   bot_token?: string;
 };
 
+export type BotTokenInfo = {
+  id: number;
+  username: string | null;
+  first_name: string | null;
+  can_join_groups: boolean;
+  can_read_all_group_messages: boolean;
+  webhook_url: string | null;
+};
+
+export type ChannelCheck = {
+  chat_id: number;
+  chat_type: string;
+  title: string | null;
+  username: string | null;
+  bot_status: string | null;
+  is_admin: boolean;
+  can_read: boolean;
+  message: string;
+};
+
+export type ChannelDiscovery = {
+  chats: ChannelCheck[];
+};
+
 export type ExportColumn = {
   key: string;
   header: string;

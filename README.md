@@ -60,11 +60,21 @@ Requirements: Docker Desktop (or Docker Engine + Compose v2).
 
 4. Add a listener:
 
-   - Create a bot with [@BotFather](https://t.me/BotFather) and copy its token.
+   - In the **Add channel** dialog, follow the built-in **Create a bot with @BotFather**
+     steps (or open [@BotFather](https://t.me/BotFather) directly) and copy the bot token.
    - Add the bot to your Telegram channel as an **administrator** with permission to read
      messages.
-   - Enter the channel as `@username` or as a numeric ID such as `-1001234567890`.
-   - Paste the bot token, save, then press **Start listening**.
+   - Enter the channel as `@username`, a numeric ID such as `-1001234567890`, or a `t.me`
+     link. Public links and private post links such as `https://t.me/c/1234567890/45` are
+     supported.
+   - Paste the bot token, optionally press **Validate token** and **Check channel** for
+     immediate feedback, save, then press **Start listening**.
+   - To find a private channel's numeric ID, add the bot to the channel as an administrator,
+     post a message there, then press **Find channel ID** and pick the discovered channel.
+     The bot must have no active webhook and its token must not already be registered.
+
+   The app cannot create bots programmatically: Telegram's Bot API does not allow a bot to
+   message BotFather, so the bot must be created once in Telegram.
 
 The first start skips updates that Telegram still has queued, so only new messages are
 collected. Later starts resume from the last processed update.
@@ -130,6 +140,9 @@ All routes are under `/api`:
 | `GET/POST /listeners`                                       | List or create listeners                                 |
 | `GET/PATCH/DELETE /listeners/{id}`                          | Listener details                                         |
 | `POST /listeners/{id}/start`, `POST /listeners/{id}/stop` | Control polling                                          |
+| `POST /telegram/validate-token`                             | Validate a bot token and report webhook status           |
+| `POST /telegram/check-channel`                              | Check bot membership/admin access for a channel          |
+| `POST /telegram/find-channel`                               | Discover channels from recent bot updates                |
 | `GET /listeners/{id}/logs`                                  | Cursor-paginated logs                                    |
 | `DELETE /listeners/{id}/logs/{log_id}`                      | Remove a stored message and its payments                 |
 | `GET /listeners/{id}/payments`                              | Filtered, paginated payments                             |

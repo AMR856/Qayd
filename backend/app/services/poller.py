@@ -18,7 +18,7 @@ from app.models.payment import Payment
 from app.models.user import User
 from app.services.ai_parser import AIParser
 from app.services.parser import MessageParser
-from app.services.telegram import TelegramClient, TelegramError
+from app.services.telegram import TelegramClient, TelegramError, require_channel_access
 
 logger = logging.getLogger(__name__)
 
@@ -137,36 +137,7 @@ class PollerManager:
                         "polling, because Telegram does not allow both at the same time.",
                         code="webhook_conflict",
                     )
-                chat = await client.get_chat(channel_input)
-                chat_id = chat.get("id")
-                chat_type = chat.get("type")
-                if not isinstance(chat_id, int):
-                    raise ListenerStartError(
-                        "Telegram did not return a valid chat id for this channel.",
-                        code="invalid_channel",
-                    )
-                if chat_type not in ("channel", "group", "supergroup"):
-                    raise ListenerStartError(
-                        "The provided chat is not a channel or group.", code="invalid_channel"
-                    )
-                try:
-                    member = await client.get_chat_member(chat_id, me["id"])
-                    member_status = member.get("status")
-                except TelegramError as error:
-                    raise ListenerStartError(
-                        "The bot cannot access this channel. Add the bot to the channel first.",
-                        code="chat_access_denied",
-                    ) from error
-                allowed = ("creator", "administrator")
-                if chat_type == "channel" and member_status not in allowed:
-                    raise ListenerStartError(
-                        "The bot must be an administrator of the channel to read channel posts.",
-                        code="not_channel_admin",
-                    )
-                if chat_type != "channel" and member_status in ("left", "kicked"):
-                    raise ListenerStartError(
-                        "The bot is not a member of this group.", code="chat_access_denied"
-                    )
+                chat = await require_channel_access(client, channel_input, me["id"])
 
                 skipped_to = last_update_id
                 if last_update_id is None:
@@ -179,8 +150,8 @@ class PollerManager:
                     if listener is None:
                         raise ListenerStartError("Channel not found", code="not_found")
                     listener.status = ListenerStatus.RUNNING
-                    listener.resolved_chat_id = chat_id
-                    listener.chat_title = chat.get("title") or chat.get("username")
+                    listener.resolved_chat_id = chat.chat_id
+                    listener.chat_title = chat.title
                     listener.bot_username = me.get("username")
                     listener.last_update_id = skipped_to
                     listener.last_error = None
@@ -206,7 +177,7 @@ class PollerManager:
             runtime = Runtime(
                 listener_id=listener_id,
                 token=token,
-                resolved_chat_id=chat_id,
+                resolved_chat_id=chat.chat_id,
                 client=client,
                 parser=parser,
                 last_update_id=skipped_to,

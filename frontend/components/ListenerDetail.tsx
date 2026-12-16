@@ -7,6 +7,8 @@ import { useState } from "react";
 import {
   AlertTriangleIcon,
   ArrowLeftIcon,
+  CheckIcon,
+  CopyIcon,
   InfoIcon,
   PencilIcon,
   PlayIcon,
@@ -47,6 +49,7 @@ export function ListenerDetail({ id }: { id: string }) {
   const [showDelete, setShowDelete] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [copiedInfoKey, setCopiedInfoKey] = useState<string | null>(null);
 
   const listener = listenerQuery.data;
   const pending = start.isPending || stop.isPending;
@@ -121,7 +124,8 @@ export function ListenerDetail({ id }: { id: string }) {
     },
   ];
 
-  const infoRows = [
+  const channelIdValue = String(listener.resolved_chat_id ?? listener.channel_input);
+  const infoRows: { label: string; value: string; ltr: boolean; copyValue?: string }[] = [
     {
       label: dict.username,
       value: listener.bot_username ? `@${listener.bot_username}` : "—",
@@ -129,12 +133,23 @@ export function ListenerDetail({ id }: { id: string }) {
     },
     {
       label: dict.channelId,
-      value: String(listener.resolved_chat_id ?? listener.channel_input),
+      value: channelIdValue,
       ltr: true,
+      copyValue: channelIdValue,
     },
     { label: dict.token, value: listener.token_hint, ltr: true },
     { label: dict.created, value: formatDateTime(listener.created_at, lang), ltr: false },
   ];
+
+  const copyInfoValue = async (key: string, value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedInfoKey(key);
+      window.setTimeout(() => setCopiedInfoKey(null), 1600);
+    } catch {
+      setCopiedInfoKey(null);
+    }
+  };
 
   return (
     <div>
@@ -263,20 +278,38 @@ export function ListenerDetail({ id }: { id: string }) {
       {showInfo ? (
         <Modal title={dict.botInformation} onClose={() => setShowInfo(false)}>
           <dl className="space-y-4 text-sm">
-            {infoRows.map((row) => (
-              <div
-                key={row.label}
-                className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1"
-              >
-                <dt className="text-stone-500">{row.label}</dt>
-                <dd
-                  dir={row.ltr ? "ltr" : undefined}
-                  className="min-w-0 break-all text-end font-mono text-stone-900"
+            {infoRows.map((row) => {
+              const copyValue = row.copyValue;
+              return (
+                <div
+                  key={row.label}
+                  className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1"
                 >
-                  {row.value}
-                </dd>
-              </div>
-            ))}
+                  <dt className="text-stone-500">{row.label}</dt>
+                  <dd
+                    dir={row.ltr ? "ltr" : undefined}
+                    className="flex min-w-0 items-center gap-1.5 text-end font-mono text-stone-900"
+                  >
+                    <span className="min-w-0 break-all">{row.value}</span>
+                    {copyValue ? (
+                      <button
+                        type="button"
+                        className="rounded p-0.5 text-stone-400 transition hover:text-stone-700 dark:hover:text-stone-200"
+                        onClick={() => void copyInfoValue(row.label, copyValue)}
+                        aria-label={dict.copyChannelId}
+                        title={dict.copyChannelId}
+                      >
+                        {copiedInfoKey === row.label ? (
+                          <CheckIcon className="h-3.5 w-3.5 text-emerald-600" />
+                        ) : (
+                          <CopyIcon className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                    ) : null}
+                  </dd>
+                </div>
+              );
+            })}
           </dl>
         </Modal>
       ) : null}
