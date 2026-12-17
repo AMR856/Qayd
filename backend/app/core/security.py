@@ -1,4 +1,8 @@
+import base64
+import binascii
 import hashlib
+import hmac
+import os
 import re
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -7,8 +11,6 @@ import jwt
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
 from cryptography.fernet import Fernet, InvalidToken
-
-from app.core.config import get_settings
 
 PASSWORD_HASHER = PasswordHasher()
 
@@ -39,29 +41,69 @@ def verify_password(password: str, password_hash: str) -> bool:
         return False
 
 
+def _token_expire_days() -> int:
+    return int(os.getenv("ACCESS_TOKEN_EXPIRE_DAYS", "7"))
+
+
+def _jwt_secret() -> str:
+    return os.getenv("JWT_SECRET", "dev-only-change-me")
+
+
 def create_access_token(user_id: uuid.UUID, token_version: int = 0) -> str:
-    settings = get_settings()
-    expires = datetime.now(UTC) + timedelta(days=settings.access_token_expire_days)
+    expires = datetime.now(UTC) + timedelta(days=_token_expire_days())
     payload = {
         "sub": str(user_id),
         "ver": token_version,
         "exp": expires,
         "iat": datetime.now(UTC),
     }
-    return jwt.encode(payload, settings.jwt_secret, algorithm="HS256")
+    return jwt.encode(payload, _jwt_secret(), algorithm="HS256")
+
+
+_REF_CONTEXT = b"qayd-ref-v1:"
+
+
+def encode_ref(value: str | int) -> str:
+    raw = str(value).encode()
+    signature = hmac.new(
+        _jwt_secret().encode(), _REF_CONTEXT + raw, hashlib.sha256
+    ).digest()[:12]
+    return base64.urlsafe_b64encode(raw + b"." + signature).decode().rstrip("=")
+
+
+def decode_ref(ref: str) -> str:
+    try:
+        padded = ref + "=" * (-len(ref) % 4)
+        decoded = base64.urlsafe_b64decode(padded.encode())
+    except (ValueError, TypeError, binascii.Error) as error:
+        raise ValueError("Invalid reference") from error
+    if len(decoded) < 14:
+        raise ValueError("Invalid reference")
+    raw_with_dot, signature = decoded[:-12], decoded[-12:]
+    if not raw_with_dot.endswith(b"."):
+        raise ValueError("Invalid reference")
+    raw = raw_with_dot[:-1]
+    expected = hmac.new(
+        _jwt_secret().encode(), _REF_CONTEXT + raw, hashlib.sha256
+    ).digest()[:12]
+    if not hmac.compare_digest(signature, expected):
+        raise ValueError("Invalid reference")
+    try:
+        return raw.decode()
+    except UnicodeDecodeError as error:
+        raise ValueError("Invalid reference") from error
 
 
 def decode_access_token(token: str) -> tuple[uuid.UUID, int]:
-    settings = get_settings()
     try:
-        payload = jwt.decode(token, settings.jwt_secret, algorithms=["HS256"])
+        payload = jwt.decode(token, _jwt_secret(), algorithms=["HS256"])
         return uuid.UUID(payload["sub"]), int(payload.get("ver", 0))
     except (jwt.PyJWTError, KeyError, ValueError) as error:
         raise AuthError("Invalid or expired session") from error
 
 
 def _fernet() -> Fernet:
-    key = get_settings().encryption_key
+    key = os.getenv("ENCRYPTION_KEY", "")
     if not key:
         raise RuntimeError("ENCRYPTION_KEY is not configured")
     try:

@@ -2,7 +2,6 @@ import uuid
 
 from sqlalchemy import select
 
-from app.core.config import get_settings
 from app.core.security import encrypt_token, token_fingerprint, token_hint
 from app.db.session import SessionLocal
 from app.models.listener import BotListener
@@ -25,9 +24,11 @@ class DummyAIParser:
     def __init__(self, payments):
         self.payments = payments
         self.calls = 0
+        self.default_currencies = []
 
-    async def parse(self, text, default_month=None):
+    async def parse(self, text, default_month=None, default_currency=None):
         self.calls += 1
+        self.default_currencies.append(default_currency)
         return list(self.payments)
 
 
@@ -97,7 +98,7 @@ def deleted_update(
 
 async def test_process_update_creates_log_and_payments():
     listener_id = await make_listener()
-    manager = PollerManager(SessionLocal, get_settings())
+    manager = PollerManager(SessionLocal)
     runtime = Runtime(
         listener_id=listener_id,
         token="token",
@@ -133,7 +134,7 @@ async def test_ai_parser_is_used_when_builtin_finds_nothing():
     from app.services.parser import PaymentData
 
     listener_id = await make_listener()
-    manager = PollerManager(SessionLocal, get_settings())
+    manager = PollerManager(SessionLocal)
     ai = DummyAIParser(
         [
             PaymentData(
@@ -169,7 +170,7 @@ async def test_ai_parser_is_used_when_builtin_finds_nothing():
 
 async def test_other_chat_is_ignored_but_offset_advances():
     listener_id = await make_listener()
-    manager = PollerManager(SessionLocal, get_settings())
+    manager = PollerManager(SessionLocal)
     runtime = Runtime(
         listener_id=listener_id,
         token="token",
@@ -190,7 +191,7 @@ async def test_other_chat_is_ignored_but_offset_advances():
 
 async def test_process_update_stores_currency_and_refunds():
     listener_id = await make_listener()
-    manager = PollerManager(SessionLocal, get_settings())
+    manager = PollerManager(SessionLocal)
     runtime = Runtime(
         listener_id=listener_id,
         token="token",
@@ -222,7 +223,7 @@ async def test_process_update_stores_currency_and_refunds():
 
 async def test_edited_message_replaces_payments_and_marks_log():
     listener_id = await make_listener()
-    manager = PollerManager(SessionLocal, get_settings())
+    manager = PollerManager(SessionLocal)
     runtime = Runtime(
         listener_id=listener_id,
         token="token",
@@ -261,7 +262,7 @@ async def test_edited_message_replaces_payments_and_marks_log():
 
 async def test_deleted_messages_remove_logs_and_payments():
     listener_id = await make_listener()
-    manager = PollerManager(SessionLocal, get_settings())
+    manager = PollerManager(SessionLocal)
     runtime = Runtime(
         listener_id=listener_id,
         token="token",
@@ -286,7 +287,7 @@ async def test_deleted_messages_remove_logs_and_payments():
 
 async def test_duplicate_update_is_ignored():
     listener_id = await make_listener()
-    manager = PollerManager(SessionLocal, get_settings())
+    manager = PollerManager(SessionLocal)
     runtime = Runtime(
         listener_id=listener_id,
         token="token",
@@ -308,7 +309,7 @@ async def test_duplicate_update_is_ignored():
 
 async def test_duplicate_payment_same_name_value_month_is_rejected():
     listener_id = await make_listener()
-    manager = PollerManager(SessionLocal, get_settings())
+    manager = PollerManager(SessionLocal)
     runtime = Runtime(
         listener_id=listener_id,
         token="token",
@@ -350,7 +351,7 @@ async def test_duplicate_payment_same_name_value_month_is_rejected():
 
 async def test_same_name_value_in_different_month_or_value_is_allowed():
     listener_id = await make_listener()
-    manager = PollerManager(SessionLocal, get_settings())
+    manager = PollerManager(SessionLocal)
     runtime = Runtime(
         listener_id=listener_id,
         token="token",
@@ -373,7 +374,7 @@ async def test_same_name_value_in_different_month_or_value_is_allowed():
 
 async def test_duplicate_payment_within_same_message_is_rejected():
     listener_id = await make_listener()
-    manager = PollerManager(SessionLocal, get_settings())
+    manager = PollerManager(SessionLocal)
     runtime = Runtime(
         listener_id=listener_id,
         token="token",

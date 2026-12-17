@@ -54,6 +54,18 @@ export function formatNumber(value: number, lang: Lang): string {
   }).format(Number.isFinite(value) ? value : 0);
 }
 
+export function formatMoney(value: number, currency: string, lang: Lang): string {
+  return `${formatNumber(value, lang)} ${currency}`;
+}
+
+export function nonzeroTotals(
+  totals: Record<string, number> | null | undefined,
+): [string, number][] {
+  return Object.entries(totals ?? {}).filter(
+    ([, value]) => Math.abs(value) > 1e-9,
+  );
+}
+
 export function formatChannelName(value: string): string {
   return value
     .replace(/[\s_-]+/g, " ")

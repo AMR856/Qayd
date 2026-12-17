@@ -7,11 +7,11 @@ import { useState } from "react";
 import {
   AlertTriangleIcon,
   ArrowLeftIcon,
-  CheckIcon,
-  CopyIcon,
   InfoIcon,
   TrashIcon,
+  WalletIcon,
 } from "@/components/Icons";
+import { ChannelCurrencySettingsModal } from "@/components/ChannelCurrencySettingsModal";
 import { LogsPanel } from "@/components/LogsPanel";
 import { PaymentsPanel } from "@/components/PaymentsPanel";
 import { AnimatedTabs, TabTransition } from "@/components/ui/AnimatedTabs";
@@ -20,7 +20,7 @@ import { Modal } from "@/components/ui/Modal";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { Switch } from "@/components/ui/Switch";
 import { errorMessage } from "@/lib/api";
-import { formatDateTime, formatNumber, formatRelativeTime } from "@/lib/format";
+import { formatDateTime, formatNumber, formatRelativeTime, nonzeroTotals } from "@/lib/format";
 import {
   useDeleteListener,
   useListener,
@@ -41,9 +41,9 @@ export function ListenerDetail({ id }: { id: string }) {
 
   const [tab, setTab] = useState<Tab>("payments");
   const [showInfo, setShowInfo] = useState(false);
+  const [showCurrencies, setShowCurrencies] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
-  const [copiedInfoKey, setCopiedInfoKey] = useState<string | null>(null);
 
   const listener = listenerQuery.data;
   const pending = start.isPending || stop.isPending;
@@ -89,24 +89,28 @@ export function ListenerDetail({ id }: { id: string }) {
     });
   };
 
-  const title = listener.label || listener.chat_title || listener.channel_input;
+  const title = listener.label || dict.channel;
 
+  const totalStats = nonzeroTotals(listener.totals).map(([code, value]) => ({
+    label: `${dict.totalValue} (${code})`,
+    value: formatNumber(value, lang),
+    sub: null,
+  }));
   const stats = [
     {
       label: dict.totalPayments,
       value: formatNumber(listener.payment_count, lang),
       sub: null,
     },
-    {
-      label: `${dict.totalValue} (${dict.syp})`,
-      value: formatNumber(listener.total_value, lang),
-      sub: null,
-    },
-    {
-      label: dict.totalValueUsd,
-      value: `$${formatNumber(listener.total_usd, lang)}`,
-      sub: null,
-    },
+    ...(totalStats.length
+      ? totalStats
+      : [
+          {
+            label: dict.totalValue,
+            value: formatNumber(0, lang),
+            sub: null,
+          },
+        ]),
     {
       label: dict.lastPayment,
       value: listener.last_payment_at
@@ -118,32 +122,19 @@ export function ListenerDetail({ id }: { id: string }) {
     },
   ];
 
-  const channelIdValue = String(listener.resolved_chat_id ?? listener.channel_input);
-  const infoRows: { label: string; value: string; ltr: boolean; copyValue?: string }[] = [
+  const infoRows: { label: string; value: string; ltr: boolean }[] = [
     {
-      label: dict.username,
-      value: listener.bot_username ? `@${listener.bot_username}` : "—",
+      label: dict.defaultCurrency,
+      value: listener.default_currency,
       ltr: true,
     },
     {
-      label: dict.channelId,
-      value: channelIdValue,
+      label: dict.acceptedCurrencies,
+      value: listener.accepted_currencies.join(" · "),
       ltr: true,
-      copyValue: channelIdValue,
     },
-    { label: dict.token, value: listener.token_hint, ltr: true },
     { label: dict.created, value: formatDateTime(listener.created_at, lang), ltr: false },
   ];
-
-  const copyInfoValue = async (key: string, value: string) => {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopiedInfoKey(key);
-      window.setTimeout(() => setCopiedInfoKey(null), 1600);
-    } catch {
-      setCopiedInfoKey(null);
-    }
-  };
 
   return (
     <div>
@@ -178,6 +169,14 @@ export function ListenerDetail({ id }: { id: string }) {
               {pending ? (isRunning ? dict.stopping : dict.starting) : dict.tracking}
             </span>
           </label>
+          <button
+            type="button"
+            onClick={() => setShowCurrencies(true)}
+            className="btn btn-secondary"
+          >
+            <WalletIcon className="h-4 w-4" />
+            {dict.currencySettings}
+          </button>
           <button
             type="button"
             onClick={() => setShowInfo(true)}
@@ -230,7 +229,7 @@ export function ListenerDetail({ id }: { id: string }) {
         </p>
       ) : null}
 
-      <div className="mt-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="mt-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-[repeat(auto-fit,minmax(170px,1fr))]">
         {stats.map((stat) => (
           <div key={stat.label} className="card p-4">
             <p className="text-xs font-medium text-stone-500">{stat.label}</p>
@@ -257,49 +256,38 @@ export function ListenerDetail({ id }: { id: string }) {
 
       <TabTransition tabKey={tab} className="mt-4">
         {tab === "logs" ? (
-          <LogsPanel listenerId={listener.id} running={isRunning} />
+          <LogsPanel listenerId={listener.ref} running={isRunning} />
         ) : (
-          <PaymentsPanel listenerId={listener.id} running={isRunning} />
+          <PaymentsPanel listenerId={listener.ref} running={isRunning} />
         )}
       </TabTransition>
 
       {showInfo ? (
         <Modal title={dict.botInformation} onClose={() => setShowInfo(false)}>
           <dl className="space-y-4 text-sm">
-            {infoRows.map((row) => {
-              const copyValue = row.copyValue;
-              return (
-                <div
-                  key={row.label}
-                  className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1"
+            {infoRows.map((row) => (
+              <div
+                key={row.label}
+                className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1"
+              >
+                <dt className="text-stone-500">{row.label}</dt>
+                <dd
+                  dir={row.ltr ? "ltr" : undefined}
+                  className="min-w-0 break-all text-end font-mono font-medium text-stone-900"
                 >
-                  <dt className="text-stone-500">{row.label}</dt>
-                  <dd
-                    dir={row.ltr ? "ltr" : undefined}
-                    className="flex min-w-0 items-center gap-1.5 text-end font-mono text-stone-900"
-                  >
-                    <span className="min-w-0 break-all">{row.value}</span>
-                    {copyValue ? (
-                      <button
-                        type="button"
-                        className="rounded p-0.5 text-stone-400 transition hover:text-stone-700 dark:hover:text-stone-200"
-                        onClick={() => void copyInfoValue(row.label, copyValue)}
-                        aria-label={dict.copyChannelId}
-                        title={dict.copyChannelId}
-                      >
-                        {copiedInfoKey === row.label ? (
-                          <CheckIcon className="h-3.5 w-3.5 text-emerald-600" />
-                        ) : (
-                          <CopyIcon className="h-3.5 w-3.5" />
-                        )}
-                      </button>
-                    ) : null}
-                  </dd>
-                </div>
-              );
-            })}
+                  {row.value}
+                </dd>
+              </div>
+            ))}
           </dl>
         </Modal>
+      ) : null}
+
+      {showCurrencies ? (
+        <ChannelCurrencySettingsModal
+          listener={listener}
+          onClose={() => setShowCurrencies(false)}
+        />
       ) : null}
     </div>
   );

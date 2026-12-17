@@ -26,9 +26,7 @@ export function WhatsAppRowDetailModal({
       value:
         row.value === null
           ? "—"
-          : `${formatNumber(row.value, lang)} ${
-              row.currency === "USD" ? dict.usd : dict.syp
-            }`,
+          : `${formatNumber(row.value, lang)} ${row.currency}`,
     },
     { label: dict.currency, value: row.currency || "—" },
     {

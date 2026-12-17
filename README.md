@@ -171,7 +171,9 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements-dev.txt
 Copy-Item .env.example .env
-# Edit .env: DATABASE_URL, JWT_SECRET, ENCRYPTION_KEY
+# Load the values into your shell environment (or set DATABASE_URL, JWT_SECRET,
+# ENCRYPTION_KEY, and ADMIN_SECRET directly). The backend reads process environment
+# variables only; Docker Compose loads the root .env automatically.
 .\.venv\Scripts\alembic.exe upgrade head
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000 --workers 1
 ```
@@ -208,11 +210,13 @@ npm run build
 
 ## Configuration
 
-Docker Compose reads the root `.env`; the backend reads the same variable names when run
-directly.
+Docker Compose reads the root `.env` and passes these variables to the backend. When
+running the backend directly, export the same variables in your shell; the application
+does not load `.env` files itself.
 
 | Variable                                                    | Default                                 | Notes                                           |
 | ----------------------------------------------------------- | --------------------------------------- | ----------------------------------------------- |
+| `APP_NAME`                                                | `Qayd`                                  | Application display name                        |
 | `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | `bot` / required / `management_bot` | Compose database                                |
 | `DATABASE_URL`                                            | built from the values above             | Use `postgresql+asyncpg://...`                |
 | `JWT_SECRET`                                              | required                                | Random string                                   |
@@ -223,11 +227,14 @@ directly.
 | `LOG_RETENTION_DAYS`                                      | `7`                                   | `0` keeps logs forever                        |
 | `CORS_ORIGINS`                                            | `http://localhost:3000`               | Only needed for direct API calls                |
 | `TELEGRAM_POLL_TIMEOUT`                                   | `30`                                  | Long-poll timeout, seconds                      |
+| `TELEGRAM_POLL_LIMIT`                                     | `100`                                 | Maximum updates per poll (1-100)                |
 | `WHATSAPP_MAX_UPLOAD_MB`                                  | `40`                                  | Maximum WhatsApp export size                    |
 | `OPENROUTER_API_KEY`                                      | empty                                   | Enables AI fallback parsing when set             |
 | `OPENROUTER_MODEL`                                        | `openai/gpt-4o-mini`                    | OpenRouter model used for AI fallback            |
 | `OPENROUTER_BASE_URL`                                     | `https://openrouter.ai/api/v1`          | OpenRouter-compatible API base URL               |
 | `OPENROUTER_TIMEOUT_SECONDS`                              | `30`                                    | AI request timeout                               |
+| `OPENROUTER_SITE_URL`                                     | empty                                   | Optional OpenRouter `HTTP-Referer` header        |
+| `OPENROUTER_APP_NAME`                                     | `Qayd`                                  | Optional OpenRouter `X-Title` header             |
 | `BACKEND_PORT` / `FRONTEND_PORT`                        | `8000` / `3000`                     | Published Docker ports                          |
 
 ## Security and operations

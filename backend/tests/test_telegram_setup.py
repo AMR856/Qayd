@@ -6,9 +6,11 @@ from httpx import AsyncClient
 
 from app.api.routers import telegram as telegram_router
 from app.core.security import normalize_channel_input
+from app.db.session import SessionLocal
+from app.models.listener import BotListener
 from app.services.telegram import TelegramClient
 from tests.conftest import bot_token, create_user
-from tests.test_listeners import create_listener
+from tests.test_listeners import create_listener, listener_uuid
 
 TOKEN = bot_token("T")
 
@@ -438,4 +440,9 @@ async def test_create_listener_accepts_channel_links(client: AsyncClient):
         },
     )
     assert response.status_code == 201, response.text
-    assert response.json()["channel_input"] == "-1001234567890"
+    body = response.json()
+    assert "channel_input" not in body
+    async with SessionLocal() as session:
+        stored = await session.get(BotListener, listener_uuid(body))
+    assert stored is not None
+    assert stored.channel_input == "-1001234567890"

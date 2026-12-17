@@ -22,7 +22,7 @@ export function LogDetailModal({
   const { dict, lang } = useI18n();
   const detailQuery = useLogDetail(
     listenerId,
-    item.id,
+    item.ref,
     item.kind === "message",
   );
   const log = detailQuery.data ?? item;
@@ -41,19 +41,6 @@ export function LogDetailModal({
       value: log.kind === "message" ? dict.kindMessage : dict.kindEvent,
     },
     { label: dict.levelLabel, value: levelLabel },
-    { label: dict.logId, value: log.id, mono: true, ltr: true },
-    {
-      label: dict.updateId,
-      value: log.update_id ?? "—",
-      mono: true,
-      ltr: true,
-    },
-    {
-      label: dict.messageId,
-      value: log.message_id ?? "—",
-      mono: true,
-      ltr: true,
-    },
     { label: dict.parsedCount, value: log.parsed_count },
     {
       label: dict.editedAt,
@@ -97,8 +84,11 @@ export function LogDetailModal({
             </p>
           ) : (
             <ul className="mt-3 space-y-3">
-              {payments.map((payment) => (
-                <PaymentDetailCard key={payment.id} payment={payment} />
+              {payments.map((payment, index) => (
+                <PaymentDetailCard
+                  key={`${payment.received_at}-${payment.name}-${index}`}
+                  payment={payment}
+                />
               ))}
             </ul>
           )}

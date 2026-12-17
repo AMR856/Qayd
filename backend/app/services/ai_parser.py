@@ -1,25 +1,41 @@
 import json
 import logging
+import os
 import re
 from typing import Any
 
 import httpx
 
-from app.core.config import Settings
+from app.services.currencies import CURRENCIES as CURRENCY_REGISTRY
+from app.services.currencies import (
+    DEFAULT_CURRENCY,
+    currency_from_text,
+    normalize_currency_code,
+)
 from app.services.parser import ARABIC_DIGITS, PaymentData, clean_description
 
 logger = logging.getLogger(__name__)
 
 BATCH_SIZE = 20
-CURRENCIES = {"SYP", "USD"}
+CURRENCIES = {currency.code for currency in CURRENCY_REGISTRY}
 KINDS = {"payment", "refund"}
 UNKNOWN_NAME = "غير معروف"
 
-SYSTEM_PROMPT = """You are a precise payment extraction engine for Arabic chat messages used by \
-internet-service resellers in Syria.
+_CURRENCY_DETAILS = "; ".join(
+    f"{currency.code} = {currency.name_en} / {currency.name_ar} ({currency.symbol})"
+    for currency in CURRENCY_REGISTRY
+)
+_CURRENCY_EXAMPLES = "، ".join(
+    marker
+    for currency in CURRENCY_REGISTRY
+    for marker in (currency.name_ar, currency.symbol, currency.code)
+)
+
+SYSTEM_PROMPT = f"""You are a precise payment extraction engine for Arabic chat messages used by \
+internet-service resellers.
 
 The user message is a JSON object shaped like:
-{"messages":[{"index":0,"text":"...","default_month":10}]}
+{{"messages":[{{"index":0,"text":"...","default_month":10,"default_currency":"SYP"}}]}}
 
 Extract every payment, refund, balance top-up, invoice, subscription, installation, or package \
 sale from each chat message. Messages may contain multiple payments on separate lines.
@@ -29,23 +45,24 @@ Rules:
 - value: the positive numeric amount exactly as written. Expand Arabic digits and words such as \
 الف/ألف to thousands, and remove thousands separators.
 - kind: "refund" for returns/refunds (ترجيع، إرجاع، ارجاع، مرتجع), otherwise "payment".
-- currency: "USD" when the amount is in dollars ($, دولار, USD), otherwise "SYP".
+- currency: one of {", ".join(CURRENCIES)}. Supported currencies: {_CURRENCY_DETAILS}. \
+If the message specifies a supported currency, return its code. If the message does not \
+specify a currency, use the message's default_currency value.
 - month: an integer 1-12 when the message names a month (for example شهر 10); otherwise use \
 default_month when it is provided; otherwise null.
 - name: the customer/person the payment belongs to, exactly as written. Never include the amount \
 or purpose keywords. Use an empty string when the message does not name a customer.
 - description: the full payment purpose exactly as written, including every purpose word (for \
 example اجار نجار، فاتورة، باقة، ترصيد، اشتراك، صيانة), without the name, amount, or currency. \
-Never put currency names or codes in the description: ليرة، ليرة سوري، ليرة سورية، ليرات، دولار، \
-SYP, USD, $. The currency field already captures the currency. Use an empty string when there is \
-no purpose.
+Never put currency names, codes, or symbols in the description (for example {_CURRENCY_EXAMPLES}). \
+The currency field already captures the currency. Use an empty string when there is no purpose.
 - source: the payment channel when present (for example كاش، شام كاش، بيد أحمد); otherwise null.
 - Ignore greetings, totals, headers, and any message that is not a payment.
 - If nothing is extractable, return an empty payments array for that message.
 
 Return ONLY valid JSON in exactly this shape:
-{"results":[{"index":0,"payments":[{"value":1500,"name":"...","description":"فاتورة",\
-"month":10,"source":"كاش","currency":"SYP","kind":"payment"}]}]}"""
+{{"results":[{{"index":0,"payments":[{{"value":1500,"name":"...","description":"فاتورة",\
+"month":10,"source":"كاش","currency":"SYP","kind":"payment"}}]}}]}}"""
 
 
 class AIParseError(Exception):
@@ -102,7 +119,11 @@ def _to_month(value: Any, default_month: int | None) -> int | None:
     return None
 
 
-def _to_payment(raw: Any, default_month: int | None) -> PaymentData | None:
+def _to_payment(
+    raw: Any,
+    default_month: int | None,
+    default_currency: str = DEFAULT_CURRENCY,
+) -> PaymentData | None:
     if not isinstance(raw, dict):
         return None
     value = _to_float(raw.get("value"))
@@ -114,12 +135,10 @@ def _to_payment(raw: Any, default_month: int | None) -> PaymentData | None:
         kind = "refund"
     if kind not in KINDS:
         kind = "payment"
-    currency_text = str(raw.get("currency") or "SYP").strip()
-    currency = currency_text.upper()
-    if currency == "USD" or "دولار" in currency_text or currency_text == "$":
-        currency = "USD"
-    elif currency not in CURRENCIES:
-        currency = "SYP"
+    fallback_currency = normalize_currency_code(default_currency) or DEFAULT_CURRENCY
+    currency = currency_from_text(
+        str(raw.get("currency") or ""), default=fallback_currency
+    )
     source = str(raw.get("source") or "").strip() or "كاش"
     description = clean_description(str(raw.get("description") or ""))
     if kind == "refund":
@@ -138,16 +157,44 @@ def _to_payment(raw: Any, default_month: int | None) -> PaymentData | None:
 class AIParser:
     def __init__(
         self,
-        settings: Settings,
         *,
         transport: httpx.AsyncBaseTransport | None = None,
+        api_key: str | None = None,
+        model: str | None = None,
+        base_url: str | None = None,
+        timeout: float | None = None,
+        site_url: str | None = None,
+        app_name: str | None = None,
     ):
-        self._api_key = settings.openrouter_api_key.strip()
-        self._model = settings.openrouter_model
-        self._base_url = settings.openrouter_base_url.rstrip("/")
-        self._timeout = settings.openrouter_timeout_seconds
-        self._site_url = settings.openrouter_site_url.strip()
-        self._app_name = settings.openrouter_app_name.strip()
+        self._api_key = (
+            api_key
+            if api_key is not None
+            else os.getenv("OPENROUTER_API_KEY", "")
+        ).strip()
+        self._model = (
+            model if model is not None else os.getenv("OPENROUTER_MODEL", "openai/gpt-4o-mini")
+        )
+        self._base_url = (
+            base_url
+            if base_url is not None
+            else os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
+        ).rstrip("/")
+        timeout_value = (
+            timeout
+            if timeout is not None
+            else os.getenv("OPENROUTER_TIMEOUT_SECONDS", "30")
+        )
+        self._timeout = float(timeout_value)
+        self._site_url = (
+            site_url
+            if site_url is not None
+            else os.getenv("OPENROUTER_SITE_URL", "")
+        ).strip()
+        self._app_name = (
+            app_name
+            if app_name is not None
+            else os.getenv("OPENROUTER_APP_NAME", "Qayd")
+        ).strip()
         self._transport = transport
 
     @property
@@ -155,15 +202,23 @@ class AIParser:
         return bool(self._api_key) and bool(self._model)
 
     async def parse(
-        self, text: str, default_month: int | None = None
+        self,
+        text: str,
+        default_month: int | None = None,
+        default_currency: str = DEFAULT_CURRENCY,
     ) -> list[PaymentData]:
-        results = await self.parse_many([text], [default_month])
+        results = await self.parse_many(
+            [text],
+            [default_month],
+            default_currencies=[default_currency],
+        )
         return results[0]
 
     async def parse_many(
         self,
         texts: list[str],
         default_months: list[int | None] | None = None,
+        default_currencies: list[str] | None = None,
     ) -> list[list[PaymentData]]:
         if len(texts) == 0:
             return []
@@ -171,6 +226,14 @@ class AIParser:
             default_months = [None] * len(texts)
         if len(default_months) != len(texts):
             raise ValueError("default_months must match texts")
+        if default_currencies is None:
+            default_currencies = [DEFAULT_CURRENCY] * len(texts)
+        if len(default_currencies) != len(texts):
+            raise ValueError("default_currencies must match texts")
+        normalized_currencies = [
+            normalize_currency_code(currency) or DEFAULT_CURRENCY
+            for currency in default_currencies
+        ]
 
         results: list[list[PaymentData]] = [[] for _ in texts]
         if not self.enabled:
@@ -183,10 +246,16 @@ class AIParser:
                     "index": index,
                     "text": texts[index],
                     "default_month": default_months[index],
+                    "default_currency": normalized_currencies[index],
                 }
                 for index in range(start, end)
             ]
-            batch_results = await self._request(batch, default_months[start:end], start)
+            batch_results = await self._request(
+                batch,
+                default_months[start:end],
+                normalized_currencies[start:end],
+                start,
+            )
             for index, payments in batch_results.items():
                 results[index] = payments
         return results
@@ -195,6 +264,7 @@ class AIParser:
         self,
         messages: list[dict[str, Any]],
         default_months: list[int | None],
+        default_currencies: list[str],
         offset: int,
     ) -> dict[int, list[PaymentData]]:
         payload: dict[str, Any] = {
@@ -254,12 +324,13 @@ class AIParser:
             if not 0 <= local_index < len(messages):
                 continue
             default_month = default_months[local_index]
+            default_currency = default_currencies[local_index]
             payments = item.get("payments")
             if not isinstance(payments, list):
                 continue
             bucket = parsed.setdefault(offset + local_index, [])
             for raw_payment in payments:
-                payment = _to_payment(raw_payment, default_month)
+                payment = _to_payment(raw_payment, default_month, default_currency)
                 if payment is not None:
                     bucket.append(payment)
         return parsed

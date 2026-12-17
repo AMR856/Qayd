@@ -1,4 +1,5 @@
 import hmac
+import os
 import uuid
 from typing import Annotated
 
@@ -7,7 +8,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import SessionDep
-from app.core.config import get_settings
 from app.core.security import hash_password
 from app.models.listener import BotListener, ListenerStatus
 from app.models.user import User
@@ -24,7 +24,7 @@ AdminSecret = Annotated[str | None, Header(alias="X-Admin-Secret")]
 
 
 def _verify_admin_secret(secret: str | None) -> None:
-    expected = get_settings().admin_secret
+    expected = os.getenv("ADMIN_SECRET", "")
     if not expected:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

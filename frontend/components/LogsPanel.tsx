@@ -107,7 +107,7 @@ export function LogsPanel({
   const [selectedItem, setSelectedItem] = useState<LogItem | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [selectionMode, setSelectionMode] = useState(false);
-  const [selected, setSelected] = useState<Set<number>>(() => new Set());
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [bulkError, setBulkError] = useState<string | null>(null);
   const [clearError, setClearError] = useState<string | null>(null);
   const deleteLog = useDeleteLog(listenerId);
@@ -154,11 +154,11 @@ export function LogsPanel({
     return [...grouped.entries()].map(([key, group]) => ({ key, ...group }));
   }, [items, lang, dict]);
 
-  const selectedIds = useMemo(
-    () => items.filter((item) => selected.has(item.id)).map((item) => item.id),
+  const selectedRefs = useMemo(
+    () => items.filter((item) => selected.has(item.ref)).map((item) => item.ref),
     [items, selected],
   );
-  const selectedCount = selectedIds.length;
+  const selectedCount = selectedRefs.length;
   const allSelected = items.length > 0 && selectedCount === items.length;
 
   const startSelection = () => {
@@ -171,17 +171,17 @@ export function LogsPanel({
     setSelected(new Set());
   };
 
-  const toggleSelected = (id: number) => {
+  const toggleSelected = (ref: string) => {
     setSelected((previous) => {
       const next = new Set(previous);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
+      if (next.has(ref)) next.delete(ref);
+      else next.add(ref);
       return next;
     });
   };
 
   const toggleAll = () => {
-    setSelected(allSelected ? new Set() : new Set(items.map((item) => item.id)));
+    setSelected(allSelected ? new Set() : new Set(items.map((item) => item.ref)));
   };
 
   const clearLabel =
@@ -328,9 +328,9 @@ export function LogsPanel({
               </span>
               <HoldButton
                 onConfirm={() => {
-                  if (selectedIds.length === 0) return;
+                  if (selectedRefs.length === 0) return;
                   setBulkError(null);
-                  bulkDeleteLogs.mutate(selectedIds, {
+                  bulkDeleteLogs.mutate(selectedRefs, {
                     onSuccess: () => {
                       setBulkError(null);
                       cancelSelection();
@@ -416,11 +416,10 @@ export function LogsPanel({
                 <ul className="divide-y divide-stone-100 dark:divide-stone-800/60">
                   {group.items.map((item) => {
                     const text = logText(item);
-                    const refId = item.message_id ?? item.update_id;
 
                     return (
                       <li
-                        key={item.id}
+                        key={item.ref}
                         role={selectionMode ? undefined : "button"}
                         tabIndex={selectionMode ? undefined : 0}
                         onClick={
@@ -442,7 +441,7 @@ export function LogsPanel({
                           !selectionMode &&
                             "cursor-pointer transition hover:bg-stone-50/70 dark:hover:bg-stone-800/50",
                           selectionMode &&
-                            selected.has(item.id) &&
+                            selected.has(item.ref) &&
                             "bg-emerald-50/60 dark:bg-emerald-950/20",
                         )}
                       >
@@ -450,8 +449,8 @@ export function LogsPanel({
                           <input
                             type="checkbox"
                             className="h-4 w-4 shrink-0 cursor-pointer rounded border-stone-300 text-emerald-600 focus:ring-emerald-500 dark:border-stone-600 dark:bg-stone-800"
-                            checked={selected.has(item.id)}
-                            onChange={() => toggleSelected(item.id)}
+                            checked={selected.has(item.ref)}
+                            onChange={() => toggleSelected(item.ref)}
                             aria-label={text}
                           />
                         ) : null}
@@ -465,7 +464,7 @@ export function LogsPanel({
                                 ? "text-rose-700 dark:text-rose-300"
                                 : "text-stone-700 dark:text-stone-300",
                             )}
-                            title={refId ? `${text} · #${refId}` : text}
+                            title={text}
                           >
                             {text}
                           </p>
@@ -495,7 +494,7 @@ export function LogsPanel({
                           <HoldButton
                             onConfirm={() => {
                               setDeleteError(null);
-                              deleteLog.mutate(item.id, {
+                              deleteLog.mutate(item.ref, {
                                 onError: (error) =>
                                   setDeleteError(
                                     errorMessage(error, dict.genericError),

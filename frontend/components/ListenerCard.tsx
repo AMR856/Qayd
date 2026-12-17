@@ -6,7 +6,7 @@ import { useState } from "react";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { Switch } from "@/components/ui/Switch";
 import { errorMessage } from "@/lib/api";
-import { formatDate, formatNumber } from "@/lib/format";
+import { formatDate, formatNumber, nonzeroTotals } from "@/lib/format";
 import { useStartListener, useStopListener } from "@/lib/hooks";
 import { useI18n } from "@/lib/i18n-context";
 import type { Listener } from "@/lib/types";
@@ -14,12 +14,13 @@ import type { Listener } from "@/lib/types";
 export function ListenerCard({ listener }: { listener: Listener }) {
   const { dict, lang } = useI18n();
   const [actionError, setActionError] = useState<string | null>(null);
-  const start = useStartListener(listener.id);
-  const stop = useStopListener(listener.id);
+  const start = useStartListener(listener.ref);
+  const stop = useStopListener(listener.ref);
   const pending = start.isPending || stop.isPending;
   const isRunning = listener.status === "running";
   const isStopped = listener.status === "stopped";
-  const title = listener.label || listener.chat_title || listener.channel_input;
+  const title = listener.label || dict.channel;
+  const totals = nonzeroTotals(listener.totals);
 
   const toggle = () => {
     setActionError(null);
@@ -32,7 +33,7 @@ export function ListenerCard({ listener }: { listener: Listener }) {
   return (
     <article className="card group relative flex flex-col p-5 transition-shadow hover:shadow-md">
       <Link
-        href={`/listeners/${listener.id}`}
+        href={`/listeners/${listener.ref}`}
         aria-label={title}
         className="absolute inset-0 z-0 rounded-2xl focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-emerald-500/20"
       />
@@ -58,10 +59,11 @@ export function ListenerCard({ listener }: { listener: Listener }) {
             {dict.totalValue}
           </dt>
           <dd className="mt-1 truncate text-sm font-semibold text-stone-900">
-            {formatNumber(listener.total_value, lang)}
-            {listener.total_usd
-              ? ` · $${formatNumber(listener.total_usd, lang)}`
-              : ""}
+            {totals.length
+              ? totals
+                  .map(([code, value]) => `${formatNumber(value, lang)} ${code}`)
+                  .join(" · ")
+              : formatNumber(0, lang)}
           </dd>
         </div>
         <div>

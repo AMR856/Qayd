@@ -5,24 +5,32 @@ export type User = {
   created_at: string;
 };
 
+export type CurrencyInfo = {
+  code: string;
+  name_en: string;
+  name_ar: string;
+  symbol: string;
+};
+
+export type CurrencyListResponse = {
+  currencies: CurrencyInfo[];
+  default_currency: string;
+};
+
 export type ListenerStatus = "running" | "stopped" | "error";
 
 export type Listener = {
-  id: string;
+  ref: string;
   label: string | null;
-  channel_input: string;
-  resolved_chat_id: number | null;
-  chat_title: string | null;
-  bot_username: string | null;
   status: ListenerStatus;
   last_error: string | null;
   last_error_at: string | null;
-  token_hint: string;
   created_at: string;
   updated_at: string;
+  default_currency: string;
+  accepted_currencies: string[];
   payment_count: number;
-  total_value: number;
-  total_usd: number;
+  totals: Record<string, number>;
   payments_today: number;
   last_payment_at: string | null;
   last_activity_at: string | null;
@@ -32,12 +40,10 @@ export type LogKind = "message" | "event";
 export type LogLevel = "info" | "warning" | "error";
 
 export type LogItem = {
-  id: number;
+  ref: string;
   kind: LogKind;
   level: LogLevel;
   text: string;
-  update_id: number | null;
-  message_id: number | null;
   edited_at: string | null;
   parsed_count: number;
   created_at: string;
@@ -45,7 +51,7 @@ export type LogItem = {
 
 export type LogPage = {
   items: LogItem[];
-  next_before_id: number | null;
+  next_before: string | null;
 };
 
 export type LogDetail = LogItem & {
@@ -56,13 +62,11 @@ export type LogDeleteResult = {
   deleted: number;
 };
 
-export type PaymentCurrency = "SYP" | "USD";
 export type PaymentKind = "payment" | "refund";
 
 export type Payment = {
-  id: number;
   value: number;
-  currency: PaymentCurrency;
+  currency: string;
   kind: PaymentKind;
   name: string;
   description: string | null;
@@ -70,18 +74,23 @@ export type Payment = {
   source: string;
   received_at: string;
   message_date: string | null;
-  update_id: number | null;
-  message_id: number | null;
-  item_index: number;
 };
 
 export type PaymentPage = {
   items: Payment[];
   total: number;
-  total_value: number;
-  total_usd: number;
+  totals: Record<string, number>;
   page: number;
   page_size: number;
+};
+
+export type RecentPayment = Payment & {
+  listener_ref: string;
+  listener_label: string | null;
+};
+
+export type RecentPaymentsResponse = {
+  items: RecentPayment[];
 };
 
 export type LogFilters = {
@@ -100,6 +109,8 @@ export type ListenerPayload = {
   label?: string | null;
   channel_input?: string;
   bot_token?: string;
+  default_currency?: string;
+  accepted_currencies?: string[];
 };
 
 export type BotTokenInfo = {
@@ -144,7 +155,7 @@ export type WhatsAppRow = {
   description: string;
   month: number | null;
   source: string;
-  currency: PaymentCurrency;
+  currency: string;
   kind: PaymentKind;
   cells: string[];
 };
@@ -157,8 +168,7 @@ export type WhatsAppParseResponse = {
   unmatched_messages: number;
   date_order: DateOrder;
   date_order_ambiguous: boolean;
-  total_syp: number;
-  total_usd: number;
+  totals: Record<string, number>;
   senders: string[];
   errors: string[];
 };

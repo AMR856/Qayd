@@ -1,4 +1,5 @@
 import logging
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -7,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.routers import (
     admin,
     auth,
+    currencies,
     health,
     listeners,
     logs,
@@ -14,7 +16,6 @@ from app.api.routers import (
     telegram,
     whatsapp,
 )
-from app.core.config import get_settings
 from app.db.session import SessionLocal, engine
 from app.services.poller import PollerManager
 
@@ -27,10 +28,8 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    settings = get_settings()
-    manager = PollerManager(SessionLocal, settings)
+    manager = PollerManager(SessionLocal)
     app.state.manager = manager
-    app.state.settings = settings
     try:
         await manager.startup()
     except Exception:
@@ -44,10 +43,14 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Qayd API", version="1.0.0", lifespan=lifespan)
 
-settings = get_settings()
+cors_origins = [
+    origin.strip()
+    for origin in os.getenv("CORS_ORIGINS", "http://localhost:3000").split(",")
+    if origin.strip()
+]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.cors_origin_list,
+    allow_origins=cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -55,14 +58,16 @@ app.add_middleware(
 
 app.include_router(admin.router, prefix="/api")
 app.include_router(auth.router, prefix="/api")
+app.include_router(currencies.router, prefix="/api")
 app.include_router(listeners.router, prefix="/api")
 app.include_router(telegram.router, prefix="/api")
 app.include_router(logs.router, prefix="/api")
 app.include_router(payments.router, prefix="/api")
+app.include_router(payments.recent_router, prefix="/api")
 app.include_router(whatsapp.router, prefix="/api")
 app.include_router(health.router, prefix="/api")
 
 
 @app.get("/")
 async def root():
-    return {"name": settings.app_name, "docs": "/docs"}
+    return {"name": os.getenv("APP_NAME", "Qayd"), "docs": "/docs"}

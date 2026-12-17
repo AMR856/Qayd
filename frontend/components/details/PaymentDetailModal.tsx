@@ -14,7 +14,6 @@ export function paymentDetailRows(
   lang: Lang,
 ): DetailRow[] {
   return [
-    { label: dict.paymentId, value: payment.id, mono: true, ltr: true },
     {
       label: dict.typeLabel,
       value: payment.kind === "refund" ? dict.kindRefund : dict.kindPayment,
@@ -22,9 +21,7 @@ export function paymentDetailRows(
     { label: dict.name, value: payment.name },
     {
       label: dict.value,
-      value: `${formatNumber(payment.value, lang)} ${
-        payment.currency === "USD" ? dict.usd : dict.syp
-      }`,
+      value: `${formatNumber(payment.value, lang)} ${payment.currency}`,
     },
     { label: dict.currency, value: payment.currency },
     { label: dict.month, value: formatMonth(payment.month, lang) },
@@ -33,24 +30,6 @@ export function paymentDetailRows(
     {
       label: dict.messageDate,
       value: formatDateTime(payment.message_date, lang),
-    },
-    {
-      label: dict.messageId,
-      value: payment.message_id ?? "—",
-      mono: true,
-      ltr: true,
-    },
-    {
-      label: dict.updateId,
-      value: payment.update_id ?? "—",
-      mono: true,
-      ltr: true,
-    },
-    {
-      label: dict.itemIndex,
-      value: payment.item_index,
-      mono: true,
-      ltr: true,
     },
     {
       label: dict.description,
@@ -93,7 +72,7 @@ export function PaymentDetailCard({ payment }: { payment: Payment }) {
         >
           {formatNumber(payment.value, lang)}{" "}
           <span className="text-[10px] font-medium text-stone-400">
-            {payment.currency === "USD" ? dict.usd : dict.syp}
+            {payment.currency}
           </span>
         </span>
       </div>

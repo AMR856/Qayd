@@ -123,9 +123,7 @@ export function AuthPanel({
                       </div>
                     </div>
                     <span className="shrink-0 text-sm font-semibold text-emerald-200">
-                      <bdi>
-                        +{payment.amount} {dict.syp}
-                      </bdi>
+                      <bdi>+{payment.amount}</bdi>
                     </span>
                   </div>
                 ))}

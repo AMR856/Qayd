@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
+import { CurrencyPicker } from "@/components/CurrencyPicker";
 import {
   AlertTriangleIcon,
   BotIcon,
@@ -17,6 +18,7 @@ import { formatChannelName } from "@/lib/format";
 import {
   useCheckChannel,
   useCreateListener,
+  useCurrencies,
   useFindChannel,
   useUpdateListener,
   useValidateBotToken,
@@ -40,7 +42,7 @@ export function ListenerFormModal({
 }) {
   const { dict } = useI18n();
   const [label, setLabel] = useState(listener?.label ?? "");
-  const [channel, setChannel] = useState(listener?.channel_input ?? "");
+  const [channel, setChannel] = useState("");
   const [token, setToken] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [tokenInfo, setTokenInfo] = useState<BotTokenInfo | null>(null);
@@ -51,14 +53,47 @@ export function ListenerFormModal({
   const [channelCandidates, setChannelCandidates] = useState<ChannelCheck[] | null>(null);
   const [findError, setFindError] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<number | null>(null);
+  const [acceptedCurrencies, setAcceptedCurrencies] = useState<string[] | null>(
+    listener?.accepted_currencies ?? null,
+  );
+  const [defaultCurrency, setDefaultCurrency] = useState<string | null>(
+    listener?.default_currency ?? null,
+  );
 
+  const currenciesQuery = useCurrencies();
   const createMutation = useCreateListener();
-  const updateMutation = useUpdateListener(listener?.id ?? "");
+  const updateMutation = useUpdateListener(listener?.ref ?? "");
   const validateTokenMutation = useValidateBotToken();
   const checkChannelMutation = useCheckChannel();
   const findChannelMutation = useFindChannel();
   const mutation = mode === "create" ? createMutation : updateMutation;
   const pending = mutation.isPending;
+
+  useEffect(() => {
+    const data = currenciesQuery.data;
+    if (!data) return;
+    setAcceptedCurrencies(
+      (previous) => previous ?? data.currencies.map((currency) => currency.code),
+    );
+    setDefaultCurrency(
+      (previous) => previous ?? data.default_currency ?? data.currencies[0]?.code ?? null,
+    );
+  }, [currenciesQuery.data]);
+
+  const availableCurrencies = currenciesQuery.data?.currencies ?? [];
+  const accepted = acceptedCurrencies ?? [];
+  const activeDefault =
+    defaultCurrency && accepted.includes(defaultCurrency)
+      ? defaultCurrency
+      : accepted[0] ?? "";
+
+  const changeAcceptedCurrencies = (next: string[]) => {
+    if (next.length === 0) return;
+    setAcceptedCurrencies(next);
+    if (!next.includes(activeDefault)) {
+      setDefaultCurrency(next[0]);
+    }
+  };
 
   const resetChannelCheck = () => {
     setChannelInfo(null);
@@ -171,7 +206,7 @@ export function ListenerFormModal({
     event.preventDefault();
     setError(null);
 
-    if (!channel.trim() || (mode === "create" && !token.trim())) {
+    if (mode === "create" && (!channel.trim() || !token.trim())) {
       setError(dict.fillRequired);
       return;
     }
@@ -182,9 +217,13 @@ export function ListenerFormModal({
 
     const payload: ListenerPayload = {
       label: label.trim() ? label.trim() : null,
-      channel_input: channel.trim(),
     };
+    if (channel.trim()) payload.channel_input = channel.trim();
     if (token.trim()) payload.bot_token = token.trim();
+    if (acceptedCurrencies?.length && activeDefault) {
+      payload.default_currency = activeDefault;
+      payload.accepted_currencies = acceptedCurrencies;
+    }
 
     mutation.mutate(payload, {
       onSuccess: () => onClose(),
@@ -493,6 +532,19 @@ export function ListenerFormModal({
             </p>
           ) : null}
         </div>
+
+        {availableCurrencies.length ? (
+          <div className="rounded-xl border border-stone-200 px-3.5 py-3.5 dark:border-stone-800">
+            <CurrencyPicker
+              currencies={availableCurrencies}
+              accepted={accepted}
+              defaultCurrency={activeDefault}
+              onAcceptedChange={changeAcceptedCurrencies}
+              onDefaultChange={setDefaultCurrency}
+              disabled={pending}
+            />
+          </div>
+        ) : null}
 
         {error ? (
           <p className="rounded-xl bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700">

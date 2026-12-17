@@ -18,6 +18,7 @@ services:
     build:
       context: ./backend
     environment:
+      APP_NAME: ${APP_NAME:-Qayd}
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-bot}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-management_bot}
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?Set ENCRYPTION_KEY in .env}
@@ -26,11 +27,15 @@ services:
       ADMIN_SECRET: ${ADMIN_SECRET:?Set ADMIN_SECRET in .env}
       LOG_RETENTION_DAYS: ${LOG_RETENTION_DAYS:-7}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+      TELEGRAM_POLL_TIMEOUT: ${TELEGRAM_POLL_TIMEOUT:-30}
+      TELEGRAM_POLL_LIMIT: ${TELEGRAM_POLL_LIMIT:-100}
       WHATSAPP_MAX_UPLOAD_MB: ${WHATSAPP_MAX_UPLOAD_MB:-40}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       OPENROUTER_MODEL: ${OPENROUTER_MODEL:-openai/gpt-4o-mini}
       OPENROUTER_BASE_URL: ${OPENROUTER_BASE_URL:-https://openrouter.ai/api/v1}
       OPENROUTER_TIMEOUT_SECONDS: ${OPENROUTER_TIMEOUT_SECONDS:-30}
+      OPENROUTER_SITE_URL: ${OPENROUTER_SITE_URL:-}
+      OPENROUTER_APP_NAME: ${OPENROUTER_APP_NAME:-Qayd}
     depends_on:
       db:
         condition: service_healthy

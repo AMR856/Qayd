@@ -4,7 +4,7 @@ from typing import Annotated
 from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.security import AuthError, decode_access_token
+from app.core.security import AuthError, decode_access_token, decode_ref
 from app.db.session import get_session
 from app.models.listener import BotListener
 from app.models.user import User
@@ -46,11 +46,17 @@ CurrentUser = Annotated[User, Depends(get_current_user)]
 
 
 async def get_owned_listener(
-    listener_id: uuid.UUID,
+    listener_id: str,
     user: CurrentUser,
     session: SessionDep,
 ) -> BotListener:
-    listener = await session.get(BotListener, listener_id)
+    try:
+        raw_id = uuid.UUID(decode_ref(listener_id))
+    except ValueError as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Channel not found"
+        ) from error
+    listener = await session.get(BotListener, raw_id)
     if listener is None or listener.user_id != user.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Channel not found")
     return listener

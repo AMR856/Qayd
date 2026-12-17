@@ -1,7 +1,19 @@
 import re
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
+
+from app.services.currencies import (
+    COMBINED_CURRENCY_MARKERS,
+    CURRENCY_MARKER_PATTERNS,
+    DEFAULT_CURRENCY,
+    MULTIPLIER_PATTERN,
+    SUPPORTED_CURRENCY_CODES,
+    currency_from_marker,
+    normalize_currency_code,
+    normalize_currency_codes,
+)
 
 CONTEXT_TTL_SECONDS = 10 * 60
 
@@ -12,22 +24,39 @@ ARABIC_DIGITS = str.maketrans(
 
 NUMBER_RE = re.compile(r"(?<![\w])(-?\d[\d,]*(?:\.\d+)?)(?![\w])")
 AMOUNT_RE = re.compile(
-    r"(?<![\w])(-?\d[\d,]*(?:\.\d+)?)(?:\s*(?P<multiplier>الف|ألف|آلاف|ألاف))?(?![\w])"
+    rf"(?<![\w])(-?\d[\d,]*(?:\.\d+)?)(?:\s*(?P<multiplier>{MULTIPLIER_PATTERN}))?(?![\w])"
 )
 MONTH_RE = re.compile(r"شهر\s*(\d{1,2})")
-USD_RE = re.compile(
-    r"(?<![\w])(?:"
-    r"(?:\$|دولار|USD)\s*(?P<leading>\d[\d,]*(?:\.\d+)?)"
-    r"|(?P<trailing>\d[\d,]*(?:\.\d+)?)\s*(?:\$|دولار|USD)"
-    r")(?![\w])",
+NUMBER_PATTERN = r"\d[\d,]*(?:\.\d+)?"
+CURRENCY_WORDS_RE = re.compile(
+    rf"(?<![\w])(?:{COMBINED_CURRENCY_MARKERS})(?![\w])",
     re.IGNORECASE,
 )
-CURRENCY_WORDS_RE = re.compile(
-    r"(?<![\w])(?:"
-    r"(?:ال)?لير(?:ة|ات)(?:\s*(?:ال)?(?:سورية|سوري|سوريا|سوريه))?"
-    r"|ل\.?\s*س\.?"
-    r"|SYP|USD|دولار|\$"
-    r")(?![\w])",
+
+
+def _explicit_currency_re(marker_pattern: str) -> re.Pattern:
+    return re.compile(
+        r"(?<![\w])(?:"
+        rf"(?:{marker_pattern})\s*(?P<leading>{NUMBER_PATTERN})"
+        rf"(?:\s*(?P<leading_multiplier>{MULTIPLIER_PATTERN}))?"
+        rf"|(?P<trailing>{NUMBER_PATTERN})"
+        rf"(?:\s*(?P<trailing_multiplier>{MULTIPLIER_PATTERN}))?\s*(?:{marker_pattern})"
+        r")(?![\w])",
+        re.IGNORECASE,
+    )
+
+
+EXPLICIT_CURRENCY_RES: tuple[tuple[str, re.Pattern], ...] = tuple(
+    (code, _explicit_currency_re(pattern))
+    for code, pattern in CURRENCY_MARKER_PATTERNS.items()
+)
+
+REFUND_RE = re.compile(
+    r"(?:تم\s+)?(?:ترجيع|إرجاع|ارجاع|مرتجع)\s*"
+    rf"(?P<currency>{COMBINED_CURRENCY_MARKERS})?\s*"
+    rf"(?P<number>{NUMBER_PATTERN})"
+    rf"(?:\s*(?P<multiplier>{MULTIPLIER_PATTERN}))?"
+    rf"(?P<suffix>\s*{COMBINED_CURRENCY_MARKERS})?",
     re.IGNORECASE,
 )
 
@@ -36,14 +65,6 @@ def clean_description(text: str) -> str:
     cleaned = CURRENCY_WORDS_RE.sub(" ", str(text or ""))
     cleaned = re.sub(r"\s+", " ", cleaned)
     return cleaned.strip(" \t+،,;؛/-")
-REFUND_RE = re.compile(
-    r"(?:تم\s+)?(?:ترجيع|إرجاع|ارجاع|مرتجع)\s*"
-    r"(?P<currency>\$|دولار|USD)?\s*"
-    r"(?P<number>\d[\d,]*(?:\.\d+)?)"
-    r"(?:\s*(?P<multiplier>الف|ألف|آلاف|ألاف))?"
-    r"(?P<suffix>\s*(?:\$|دولار|USD))?",
-    re.IGNORECASE,
-)
 
 TOTAL_PREFIXES = (
     "واصل",
@@ -126,15 +147,49 @@ class PaymentData:
     description: str
     month: int | None = None
     source: str = ""
-    currency: str = "SYP"
+    currency: str = DEFAULT_CURRENCY
     kind: str = "payment"
 
 
 class MessageParser:
-    def __init__(self):
+    def __init__(
+        self,
+        default_currency: str = DEFAULT_CURRENCY,
+        accepted_currencies: Iterable[str] | None = None,
+    ):
         self._pending: PaymentData | None = None
         self._context_source = ""
         self._context_time = 0.0
+        self.default_currency = normalize_currency_code(default_currency) or DEFAULT_CURRENCY
+        self.accepted_currencies = self._normalize_accepted(accepted_currencies)
+        if self.default_currency not in self.accepted_currencies:
+            self.accepted_currencies = self.accepted_currencies | {self.default_currency}
+
+    @staticmethod
+    def _normalize_accepted(currencies: Iterable[str] | None) -> frozenset[str]:
+        if currencies is None:
+            return frozenset(SUPPORTED_CURRENCY_CODES)
+        normalized = normalize_currency_codes(currencies)
+        return frozenset(normalized or SUPPORTED_CURRENCY_CODES)
+
+    def set_default_currency(self, currency: str | None) -> None:
+        normalized = normalize_currency_code(currency)
+        if normalized is not None:
+            self.default_currency = normalized
+            if normalized not in self.accepted_currencies:
+                self.accepted_currencies = self.accepted_currencies | {normalized}
+
+    def set_currencies(
+        self,
+        default_currency: str | None,
+        accepted_currencies: Iterable[str] | None = None,
+    ) -> None:
+        normalized_default = normalize_currency_code(default_currency)
+        if normalized_default is not None:
+            self.default_currency = normalized_default
+        self.accepted_currencies = self._normalize_accepted(accepted_currencies)
+        if self.default_currency not in self.accepted_currencies:
+            self.accepted_currencies = self.accepted_currencies | {self.default_currency}
 
     def snapshot(self) -> dict:
         pending = None
@@ -161,13 +216,19 @@ class MessageParser:
         self._pending = None
         if isinstance(pending, dict):
             try:
+                restored_currency = (
+                    normalize_currency_code(pending.get("currency"))
+                    or self.default_currency
+                )
+                if restored_currency not in self.accepted_currencies:
+                    restored_currency = self.default_currency
                 self._pending = PaymentData(
                     value=float(pending["value"]),
                     name=str(pending["name"]),
                     description=str(pending.get("description") or ""),
                     month=pending.get("month"),
                     source=str(pending.get("source") or ""),
-                    currency=str(pending.get("currency") or "SYP"),
+                    currency=restored_currency,
                     kind=str(pending.get("kind") or "payment"),
                 )
             except (KeyError, TypeError, ValueError):
@@ -208,7 +269,11 @@ class MessageParser:
                 payment.source = "كاش"
             if payment.month is None:
                 payment.month = current_month
-        return payments
+        return [
+            payment
+            for payment in payments
+            if payment.currency in self.accepted_currencies
+        ]
 
     @staticmethod
     def _move_person_to_description(payment: PaymentData) -> None:
@@ -233,6 +298,8 @@ class MessageParser:
             return False, "Name cannot be empty"
         if data.month is not None and not 1 <= data.month <= 12:
             return False, "Month must be between 1 and 12"
+        if normalize_currency_code(data.currency) not in self.accepted_currencies:
+            return False, "Currency is not accepted by this channel"
         return True, "Valid"
 
     def _normalize(self, message: str) -> str:
@@ -306,18 +373,19 @@ class MessageParser:
 
     def _parse_line(self, line: str, source: str = "") -> list[PaymentData]:
         refunds = self._extract_refunds(line)
-        usd_values = self._extract_usd_values(line)
-        if not refunds and not usd_values:
+        explicit_values = self._extract_explicit_values(line)
+        if not refunds and not explicit_values:
             return self._parse_regular_line(line, source)
 
         cleaned = REFUND_RE.sub(" ", line)
-        cleaned = USD_RE.sub(" ", cleaned)
+        for _, pattern in EXPLICIT_CURRENCY_RES:
+            cleaned = pattern.sub(" ", cleaned)
         template = self._parse_template(cleaned, source)
         if template is None:
             return []
 
         results = []
-        for value in usd_values:
+        for value, currency in explicit_values:
             results.append(
                 PaymentData(
                     value=value,
@@ -325,7 +393,7 @@ class MessageParser:
                     description=template.description,
                     month=template.month,
                     source=template.source,
-                    currency="USD",
+                    currency=currency,
                 )
             )
         if template.value > 0:
@@ -351,14 +419,17 @@ class MessageParser:
         name, description, month = self._metadata_without_amount(line)
         if not name:
             return None
-        return PaymentData(0.0, name, description, month, source)
+        return PaymentData(
+            0.0, name, description, month, source, self.default_currency
+        )
 
     def _metadata_without_amount(self, text: str) -> tuple[str, str, int | None]:
         month_match = MONTH_RE.search(text)
         month = int(month_match.group(1)) if month_match else None
         cleaned = MONTH_RE.sub(" ", text)
         cleaned = REFUND_RE.sub(" ", cleaned)
-        cleaned = USD_RE.sub(" ", cleaned)
+        for _, pattern in EXPLICIT_CURRENCY_RES:
+            cleaned = pattern.sub(" ", cleaned)
         cleaned = AMOUNT_RE.sub(" ", cleaned)
         cleaned = cleaned.strip(" \t/+,:-،؛;")
         name, description = self._split_name_description(cleaned)
@@ -372,17 +443,30 @@ class MessageParser:
             value = float(match.group("number").replace(",", ""))
             if match.group("multiplier"):
                 value *= 1000
-            currency = "USD" if match.group("currency") or match.group("suffix") else "SYP"
+            marker = match.group("currency") or match.group("suffix")
+            currency = currency_from_marker(
+                marker, default=self.default_currency
+            ) if marker else self.default_currency
             refunds.append((value, currency))
         return refunds
 
-    def _extract_usd_values(self, text: str) -> list[float]:
-        values = []
-        for match in USD_RE.finditer(REFUND_RE.sub(" ", text)):
-            raw = match.group("leading") or match.group("trailing")
-            if raw:
-                values.append(float(raw.replace(",", "")))
-        return values
+    def _extract_explicit_values(self, text: str) -> list[tuple[float, str]]:
+        without_refunds = REFUND_RE.sub(" ", text)
+        values: list[tuple[int, float, str]] = []
+        for currency, pattern in EXPLICIT_CURRENCY_RES:
+            for match in pattern.finditer(without_refunds):
+                raw = match.group("leading") or match.group("trailing")
+                if raw is None:
+                    continue
+                value = float(raw.replace(",", ""))
+                multiplier = match.group("leading_multiplier") or match.group(
+                    "trailing_multiplier"
+                )
+                if multiplier:
+                    value *= 1000
+                values.append((match.start(), value, currency))
+        values.sort(key=lambda item: item[0])
+        return [(value, currency) for _, value, currency in values]
 
     def _parse_regular_line(
         self, line: str, source: str = "", *, allow_pending: bool = True
@@ -455,7 +539,9 @@ class MessageParser:
             return None
         rest = line[value_match.end():]
         description = self._extract_description(rest)
-        return PaymentData(value, name, description, month, source)
+        return PaymentData(
+            value, name, description, month, source, self.default_currency
+        )
 
     def _parse_value_first(self, line, numbers, month, source=""):
         value = self._to_number(numbers[0])
@@ -467,7 +553,14 @@ class MessageParser:
             return None
         if month is None and not description:
             return None
-        return PaymentData(value, name, self._extract_description(description), month, source)
+        return PaymentData(
+            value,
+            name,
+            self._extract_description(description),
+            month,
+            source,
+            self.default_currency,
+        )
 
     def _split_name_description(self, text):
         indexes = [text.find(keyword) for keyword in DESCRIPTION_KEYWORDS if keyword in text]

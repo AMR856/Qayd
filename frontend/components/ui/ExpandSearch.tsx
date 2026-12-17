@@ -43,9 +43,9 @@ export function ExpandSearch({
           tabIndex={open ? -1 : 0}
           aria-label={placeholder}
           title={placeholder}
-          className="rounded-lg p-2 text-stone-400 transition-colors hover:text-stone-600 focus:outline-none focus-visible:ring-4 focus-visible:ring-emerald-500/25 dark:hover:text-stone-200"
+          className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-600 text-white shadow-sm transition-colors hover:bg-emerald-700 focus:outline-none focus-visible:ring-4 focus-visible:ring-emerald-500/25"
         >
-          <SearchIcon className="h-4 w-4" />
+          <SearchIcon className="h-5 w-5" />
         </button>
       </span>
       <input
