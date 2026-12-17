@@ -90,7 +90,6 @@ export const en = {
   featureExportText:
     "Your payments are saved, and you can download them as an Excel file whenever you need.",
   dashboard: "Dashboard",
-  dashboardSubtitle: "Track payments from your Telegram channels and export them.",
   addListener: "Add channel",
   totalListeners: "Channels",
   runningListeners: "Tracking",
@@ -546,7 +545,6 @@ export const ar: Dictionary = {
   featureExportText:
     "مدفوعاتك محفوظة، ويمكنك تنزيلها في ملف Excel متى احتجت.",
   dashboard: "لوحة التحكم",
-  dashboardSubtitle: "تابع مدفوعات قنوات تيليجرام وصدّرها.",
   addListener: "إضافة قناة",
   totalListeners: "القنوات",
   runningListeners: "قيد التتبع",

@@ -111,7 +111,6 @@ export function Dashboard() {
           <h1 className="text-2xl font-semibold tracking-tight text-stone-900">
             {dict.dashboard}
           </h1>
-          <p className="mt-1.5 text-sm text-stone-500">{dict.dashboardSubtitle}</p>
         </div>
         <button
           type="button"
