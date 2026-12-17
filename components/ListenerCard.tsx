@@ -3,11 +3,10 @@
 import Link from "next/link";
 import { useState } from "react";
 
-import { PlayIcon, StopIcon } from "@/components/Icons";
-import { Spinner } from "@/components/ui/Spinner";
 import { StatusBadge } from "@/components/ui/StatusBadge";
+import { Switch } from "@/components/ui/Switch";
 import { errorMessage } from "@/lib/api";
-import { formatDate, formatNumber } from "@/lib/format";
+import { formatDate, formatNumber, nonzeroTotals } from "@/lib/format";
 import { useStartListener, useStopListener } from "@/lib/hooks";
 import { useI18n } from "@/lib/i18n-context";
 import type { Listener } from "@/lib/types";
@@ -15,12 +14,13 @@ import type { Listener } from "@/lib/types";
 export function ListenerCard({ listener }: { listener: Listener }) {
   const { dict, lang } = useI18n();
   const [actionError, setActionError] = useState<string | null>(null);
-  const start = useStartListener(listener.id);
-  const stop = useStopListener(listener.id);
+  const start = useStartListener(listener.ref);
+  const stop = useStopListener(listener.ref);
   const pending = start.isPending || stop.isPending;
   const isRunning = listener.status === "running";
   const isStopped = listener.status === "stopped";
-  const title = listener.label || listener.chat_title || listener.channel_input;
+  const title = listener.label || dict.channel;
+  const totals = nonzeroTotals(listener.totals);
 
   const toggle = () => {
     setActionError(null);
@@ -33,7 +33,7 @@ export function ListenerCard({ listener }: { listener: Listener }) {
   return (
     <article className="card group relative flex flex-col p-5 transition-shadow hover:shadow-md">
       <Link
-        href={`/listeners/${listener.id}`}
+        href={`/listeners/${listener.ref}`}
         aria-label={title}
         className="absolute inset-0 z-0 rounded-2xl focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-emerald-500/20"
       />
@@ -59,10 +59,11 @@ export function ListenerCard({ listener }: { listener: Listener }) {
             {dict.totalValue}
           </dt>
           <dd className="mt-1 truncate text-sm font-semibold text-stone-900">
-            {formatNumber(listener.total_value, lang)}
-            {listener.total_usd
-              ? ` · $${formatNumber(listener.total_usd, lang)}`
-              : ""}
+            {totals.length
+              ? totals
+                  .map(([code, value]) => `${formatNumber(value, lang)} ${code}`)
+                  .join(" · ")
+              : formatNumber(0, lang)}
           </dd>
         </div>
         <div>
@@ -98,46 +99,30 @@ export function ListenerCard({ listener }: { listener: Listener }) {
                 {dict.listenerStoppedHint}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={toggle}
-              disabled={pending}
-              className="btn btn-primary pointer-events-auto h-9 shrink-0 px-3 text-xs"
-            >
-              {pending ? (
-                <Spinner className="h-4 w-4" />
-              ) : (
-                <PlayIcon className="h-4 w-4" />
-              )}
-              {pending ? dict.starting : dict.startListening}
-            </button>
+            <label className="pointer-events-auto flex shrink-0 cursor-pointer items-center gap-2">
+              <Switch
+                checked={false}
+                pending={pending}
+                onChange={toggle}
+                ariaLabel={dict.startListening}
+              />
+              <span className="text-xs font-semibold text-amber-900">
+                {pending ? dict.starting : dict.startListening}
+              </span>
+            </label>
           </div>
         ) : (
-          <button
-            type="button"
-            onClick={toggle}
-            disabled={pending}
-            className={
-              isRunning
-                ? "btn btn-secondary pointer-events-auto h-9 w-full px-3 text-xs"
-                : "btn btn-primary pointer-events-auto h-9 w-full px-3 text-xs"
-            }
-          >
-            {pending ? (
-              <Spinner className="h-4 w-4" />
-            ) : isRunning ? (
-              <StopIcon className="h-4 w-4" />
-            ) : (
-              <PlayIcon className="h-4 w-4" />
-            )}
-            {pending
-              ? isRunning
-                ? dict.stopping
-                : dict.starting
-              : isRunning
-                ? dict.stopListening
-                : dict.startListening}
-          </button>
+          <label className="pointer-events-auto flex cursor-pointer items-center gap-2.5">
+            <Switch
+              checked={isRunning}
+              pending={pending}
+              onChange={toggle}
+              ariaLabel={isRunning ? dict.stopListening : dict.startListening}
+            />
+            <span className="text-sm font-semibold text-stone-700 dark:text-stone-300">
+              {pending ? (isRunning ? dict.stopping : dict.starting) : dict.tracking}
+            </span>
+          </label>
         )}
       </div>
     </article>

@@ -1,18 +1,23 @@
 "use client";
 
 import { usePathname } from "next/navigation";
+import { useRef } from "react";
 
 import { AuthGate } from "@/components/AuthGate";
 import { Navbar } from "@/components/Navbar";
 import { useI18n } from "@/lib/i18n-context";
+import { useRubberBand } from "@/lib/useRubberBand";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const { dict } = useI18n();
   const pathname = usePathname();
+  const shellRef = useRef<HTMLDivElement>(null);
+
+  useRubberBand(shellRef);
 
   return (
     <AuthGate>
-      <div className="flex min-h-screen flex-col bg-stone-50">
+      <div ref={shellRef} className="flex min-h-screen flex-col bg-stone-50">
         <Navbar />
         <main className="mx-auto w-full max-w-6xl flex-1 px-4 pb-16 pt-8 sm:px-6 lg:px-8">
           <div key={pathname} className="page-enter">

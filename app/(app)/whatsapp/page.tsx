@@ -1,7 +1,7 @@
 "use client";
 
-import { WhatsAppPage } from "@/components/whatsapp/WhatsAppPage";
+import { redirect } from "next/navigation";
 
 export default function WhatsAppRoute() {
-  return <WhatsAppPage />;
+  redirect("/");
 }

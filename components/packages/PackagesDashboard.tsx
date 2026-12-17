@@ -22,6 +22,7 @@ import { cn } from "@/lib/cn";
 import { formatNumber } from "@/lib/format";
 import { useI18n } from "@/lib/i18n-context";
 import { buildAnalytics, customerKey } from "@/lib/packages/analytics";
+import type { ResolvedSale } from "@/lib/packages/analytics";
 import {
   formatPackageDate,
   formatPackageDateTime,
@@ -30,9 +31,14 @@ import {
   formatPackagesMoney,
 } from "@/lib/packages/format";
 import { resolveDate } from "@/lib/packages/parser";
-import type { DateOrder, ParsedChat } from "@/lib/packages/types";
+import type { ChatMessage, Contact, DateOrder, ParsedChat } from "@/lib/packages/types";
 
 import { PackagesCustomerModal } from "./CustomerModal";
+import {
+  ChatMessageDetailModal,
+  ContactDetailModal,
+  SaleDetailModal,
+} from "./PackageDetailModals";
 
 interface PackagesDashboardProps {
   chat: ParsedChat;
@@ -174,6 +180,9 @@ export function PackagesDashboard({
   const [selectedCustomerKey, setSelectedCustomerKey] = useState<string | null>(
     null,
   );
+  const [selectedSale, setSelectedSale] = useState<ResolvedSale | null>(null);
+  const [selectedMessage, setSelectedMessage] = useState<ChatMessage | null>(null);
+  const [selectedContact, setSelectedContact] = useState<Contact | null>(null);
 
   const money = useCallback(
     (value: number) => formatPackagesMoney(value, lang, dict.packagesCurrency),
@@ -850,7 +859,17 @@ export function PackagesDashboard({
                   {filteredSales.slice(0, visibleSales).map((sale) => (
                     <tr
                       key={sale.id}
-                      className="border-b border-stone-100 last:border-0"
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => setSelectedSale(sale)}
+                      onKeyDown={(event) => {
+                        if (event.target !== event.currentTarget) return;
+                        if (event.key === "Enter" || event.key === " ") {
+                          event.preventDefault();
+                          setSelectedSale(sale);
+                        }
+                      }}
+                      className="cursor-pointer border-b border-stone-100 transition last:border-0 hover:bg-stone-50/70 focus-visible:bg-stone-50/70 focus-visible:outline-none"
                     >
                       <td className="whitespace-nowrap px-3 py-2.5 text-stone-600">
                         {formatPackageDate(sale.date, lang)}
@@ -862,9 +881,11 @@ export function PackagesDashboard({
                         <button
                           type="button"
                           className="font-medium text-emerald-700 transition hover:text-emerald-800"
-                          onClick={() =>
-                            setSelectedCustomerKey(customerKey(sale.customer))
-                          }
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setSelectedCustomerKey(customerKey(sale.customer));
+                          }}
+                          onKeyDown={(event) => event.stopPropagation()}
                         >
                           {sale.customer}
                         </button>
@@ -927,7 +948,19 @@ export function PackagesDashboard({
               {filteredMessages.slice(0, visibleMessages).map((message) => {
                 const messageDate = resolveDate(message.date, chat.dateOrder);
                 return (
-                  <article className="py-3" key={message.id}>
+                  <article
+                    className="cursor-pointer py-3 transition hover:bg-stone-50/60 focus-visible:bg-stone-50/60 focus-visible:outline-none"
+                    key={message.id}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => setSelectedMessage(message)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        setSelectedMessage(message);
+                      }
+                    }}
+                  >
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-xs font-semibold text-stone-700">
                         {message.sender}
@@ -986,7 +1019,17 @@ export function PackagesDashboard({
               return (
                 <div
                   key={digits}
-                  className="flex items-center gap-3 rounded-xl border border-stone-200 px-3 py-2.5"
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => setSelectedContact(contact)}
+                  onKeyDown={(event) => {
+                    if (event.target !== event.currentTarget) return;
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      setSelectedContact(contact);
+                    }
+                  }}
+                  className="flex cursor-pointer items-center gap-3 rounded-xl border border-stone-200 px-3 py-2.5 transition hover:border-stone-300 hover:bg-stone-50/60 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-emerald-500/20"
                 >
                   <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-stone-100 text-stone-500">
                     <PhoneIcon className="h-4 w-4" />
@@ -1006,7 +1049,11 @@ export function PackagesDashboard({
                     type="button"
                     className="rounded-lg p-1.5 text-stone-400 transition hover:bg-stone-100 hover:text-stone-700"
                     aria-label={dict.packagesCopyPhone}
-                    onClick={() => void copyPhone(contact.phone)}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      void copyPhone(contact.phone);
+                    }}
+                    onKeyDown={(event) => event.stopPropagation()}
                   >
                     {copiedPhone === contact.phone ? (
                       <CheckIcon className="h-4 w-4 text-emerald-600" />
@@ -1030,6 +1077,29 @@ export function PackagesDashboard({
         <PackagesCustomerModal
           customer={selectedCustomer}
           onClose={closeCustomer}
+        />
+      ) : null}
+
+      {selectedSale ? (
+        <SaleDetailModal
+          sale={selectedSale}
+          onClose={() => setSelectedSale(null)}
+        />
+      ) : null}
+
+      {selectedMessage ? (
+        <ChatMessageDetailModal
+          message={selectedMessage}
+          dateOrder={chat.dateOrder}
+          onClose={() => setSelectedMessage(null)}
+        />
+      ) : null}
+
+      {selectedContact ? (
+        <ContactDetailModal
+          contact={selectedContact}
+          dateOrder={chat.dateOrder}
+          onClose={() => setSelectedContact(null)}
         />
       ) : null}
     </div>

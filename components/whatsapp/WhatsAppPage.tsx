@@ -10,15 +10,21 @@ import {
   UploadIcon,
   XIcon,
 } from "@/components/Icons";
+import { WhatsAppRowDetailModal } from "@/components/details/WhatsAppRowDetailModal";
 import { Spinner } from "@/components/ui/Spinner";
 import { apiFetchBlob, errorMessage } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { formatMonth, formatNumber } from "@/lib/format";
-import { useParseWhatsapp } from "@/lib/hooks";
+import { useListeners, useParseWhatsapp } from "@/lib/hooks";
 import { useI18n } from "@/lib/i18n-context";
 import type { DateOrder, WhatsAppParseResponse, WhatsAppRow } from "@/lib/types";
 
 const MAX_BYTES = 40 * 1024 * 1024;
+const TOTAL_TONES = [
+  "bg-emerald-50 text-emerald-600",
+  "bg-violet-50 text-violet-600",
+  "bg-amber-50 text-amber-600",
+];
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -29,9 +35,15 @@ function formatBytes(bytes: number): string {
 export function WhatsAppPage() {
   const { dict, lang } = useI18n();
   const parseExport = useParseWhatsapp();
+  const listenersQuery = useListeners();
+  const listeners = useMemo(
+    () => listenersQuery.data ?? [],
+    [listenersQuery.data],
+  );
 
   const [file, setFile] = useState<File | null>(null);
   const [dateOrder, setDateOrder] = useState<DateOrder | "">("");
+  const [selectedListenerId, setSelectedListenerId] = useState("");
   const [dragging, setDragging] = useState(false);
   const [parseError, setParseError] = useState<string | null>(null);
   const [result, setResult] = useState<WhatsAppParseResponse | null>(null);
@@ -42,6 +54,7 @@ export function WhatsAppPage() {
   const [senderFilter, setSenderFilter] = useState("");
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [selectedRow, setSelectedRow] = useState<WhatsAppRow | null>(null);
 
   const months = useMemo(() => {
     const values = new Set<number>();
@@ -73,6 +86,10 @@ export function WhatsAppPage() {
   }, [result, search, monthFilter, senderFilter]);
 
   const hasFilters = Boolean(search || monthFilter || senderFilter);
+  const listenerId =
+    selectedListenerId && listeners.some((item) => item.ref === selectedListenerId)
+      ? selectedListenerId
+      : listeners[0]?.ref ?? "";
 
   const chooseFile = (next: File) => {
     setParseError(null);
@@ -87,6 +104,7 @@ export function WhatsAppPage() {
     }
     setFile(next);
     setResult(null);
+    setSelectedRow(null);
     setSearch("");
     setMonthFilter("");
     setSenderFilter("");
@@ -100,8 +118,10 @@ export function WhatsAppPage() {
       const data = await parseExport.mutateAsync({
         file,
         dateOrder: dateOrder || null,
+        listenerId: listenerId || null,
       });
       setResult(data);
+      setSelectedRow(null);
       setSearch("");
       setMonthFilter("");
       setSenderFilter("");
@@ -154,19 +174,50 @@ export function WhatsAppPage() {
             </h2>
             <p className="mt-1 text-xs text-stone-400">{dict.whatsappUploadHint}</p>
           </div>
-          <div className="flex items-center gap-2">
-            <label className="text-xs font-medium text-stone-500">
-              {dict.whatsappDateOrder}
-            </label>
-            <select
-              className="input h-9 w-auto py-1 text-xs"
-              value={dateOrder}
-              onChange={(event) => setDateOrder(event.target.value as DateOrder | "")}
-            >
-              <option value="">{dict.whatsappDateAuto}</option>
-              <option value="dmy">{dict.whatsappDmy}</option>
-              <option value="mdy">{dict.whatsappMdy}</option>
-            </select>
+          <div className="flex flex-wrap items-center gap-3">
+            {listeners.length > 0 ? (
+              <div className="flex items-center gap-2">
+                <label
+                  htmlFor="whatsapp-listener"
+                  className="text-xs font-medium text-stone-500"
+                >
+                  {dict.whatsappCurrencyChannel}
+                </label>
+                <select
+                  id="whatsapp-listener"
+                  className="input h-9 max-w-[200px] py-1 text-xs"
+                  value={listenerId}
+                  disabled={parseExport.isPending}
+                  onChange={(event) => setSelectedListenerId(event.target.value)}
+                >
+                  {listeners.map((listener, index) => (
+                    <option key={listener.ref} value={listener.ref}>
+                      {listener.label || `${dict.channel} ${index + 1}`}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : null}
+            <div className="flex items-center gap-2">
+              <label
+                htmlFor="whatsapp-date-order"
+                className="text-xs font-medium text-stone-500"
+              >
+                {dict.whatsappDateOrder}
+              </label>
+              <select
+                id="whatsapp-date-order"
+                className="input h-9 w-auto py-1 text-xs"
+                value={dateOrder}
+                onChange={(event) =>
+                  setDateOrder(event.target.value as DateOrder | "")
+                }
+              >
+                <option value="">{dict.whatsappDateAuto}</option>
+                <option value="dmy">{dict.whatsappDmy}</option>
+                <option value="mdy">{dict.whatsappMdy}</option>
+              </select>
+            </div>
           </div>
         </div>
 
@@ -266,7 +317,7 @@ export function WhatsAppPage() {
 
       {result ? (
         <>
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+          <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(150px,1fr))]">
             {[
               {
                 label: dict.whatsappMessages,
@@ -283,16 +334,11 @@ export function WhatsAppPage() {
                 value: result.unmatched_messages,
                 tone: "bg-amber-50 text-amber-600",
               },
-              {
-                label: dict.whatsappTotalSyp,
-                value: result.total_syp,
-                tone: "bg-emerald-50 text-emerald-600",
-              },
-              {
-                label: dict.whatsappTotalUsd,
-                value: result.total_usd,
-                tone: "bg-violet-50 text-violet-600",
-              },
+              ...Object.entries(result.totals ?? {}).map(([code, value], index) => ({
+                label: `${dict.totalValue} (${code})`,
+                value,
+                tone: TOTAL_TONES[index % TOTAL_TONES.length],
+              })),
             ].map((stat) => (
               <div key={stat.label} className="card p-4">
                 <p className="truncate text-xs font-medium text-stone-400">
@@ -434,7 +480,19 @@ export function WhatsAppPage() {
                   </thead>
                   <tbody className="divide-y divide-stone-100">
                     {filteredRows.map((row: WhatsAppRow, index) => (
-                      <tr key={index} className="hover:bg-stone-50/60">
+                      <tr
+                        key={index}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => setSelectedRow(row)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter" || event.key === " ") {
+                            event.preventDefault();
+                            setSelectedRow(row);
+                          }
+                        }}
+                        className="cursor-pointer hover:bg-stone-50/60 focus-visible:bg-stone-50/60 focus-visible:outline-none"
+                      >
                         {row.cells.map((cell, cellIndex) => (
                           <td
                             key={cellIndex}
@@ -452,6 +510,14 @@ export function WhatsAppPage() {
             </div>
           </div>
         </>
+      ) : null}
+
+      {selectedRow ? (
+        <WhatsAppRowDetailModal
+          row={selectedRow}
+          columns={result?.columns ?? []}
+          onClose={() => setSelectedRow(null)}
+        />
       ) : null}
     </div>
   );

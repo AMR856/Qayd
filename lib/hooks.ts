@@ -9,26 +9,36 @@ import {
 
 import { apiFetch, buildQuery } from "@/lib/api";
 import type {
+  BotTokenInfo,
+  ChannelCheck,
+  ChannelDiscovery,
+  CurrencyListResponse,
   DateOrder,
   Listener,
   ListenerPayload,
   LogDeleteResult,
+  LogDetail,
   LogFilters,
   LogKind,
   LogPage,
   PaymentFilters,
   PaymentPage,
+  RecentPaymentsResponse,
   User,
   WhatsAppParseResponse,
 } from "@/lib/types";
 
 export const queryKeys = {
   me: ["me"] as const,
+  currencies: ["currencies"] as const,
   listeners: ["listeners"] as const,
   listener: (id: string) => ["listener", id] as const,
   logs: (id: string, filters: LogFilters) => ["logs", id, filters] as const,
+  logDetail: (listenerId: string, logRef: string) =>
+    ["log", listenerId, logRef] as const,
   payments: (id: string, filters: PaymentFilters, page: number) =>
     ["payments", id, filters, page] as const,
+  recentPayments: (limit: number) => ["recent-payments", limit] as const,
 };
 
 export function useMe() {
@@ -36,6 +46,14 @@ export function useMe() {
     queryKey: queryKeys.me,
     queryFn: () => apiFetch<User>("/api/auth/me"),
     retry: false,
+    staleTime: 60_000,
+  });
+}
+
+export function useCurrencies() {
+  return useQuery({
+    queryKey: queryKeys.currencies,
+    queryFn: () => apiFetch<CurrencyListResponse>("/api/currencies"),
     staleTime: 60_000,
   });
 }
@@ -73,17 +91,33 @@ export function useLogs(
     queryFn: ({ pageParam }) =>
       apiFetch<LogPage>(
         `/api/listeners/${listenerId}/logs${buildQuery({
-          before_id: pageParam,
+          before: pageParam,
           limit: 100,
           level: filters.level,
           kind: filters.kind,
         })}`,
       ),
-    initialPageParam: undefined as number | undefined,
-    getNextPageParam: (lastPage) => lastPage.next_before_id ?? undefined,
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (lastPage) => lastPage.next_before ?? undefined,
     staleTime: 2_000,
     refetchInterval: autoRefresh ? 3_000 : false,
     refetchIntervalInBackground: false,
+  });
+}
+
+export function useLogDetail(
+  listenerId: string,
+  logRef: string | null,
+  enabled = true,
+) {
+  return useQuery({
+    queryKey: queryKeys.logDetail(listenerId, logRef ?? ""),
+    queryFn: () =>
+      apiFetch<LogDetail>(
+        `/api/listeners/${listenerId}/logs/${encodeURIComponent(logRef ?? "")}`,
+      ),
+    enabled: Boolean(listenerId && logRef) && enabled,
+    staleTime: 2_000,
   });
 }
 
@@ -110,6 +144,58 @@ export function usePayments(
     staleTime: 2_000,
     refetchInterval: running ? 3_000 : 15_000,
     refetchIntervalInBackground: false,
+  });
+}
+
+export function useRecentPayments(limit = 3) {
+  return useQuery({
+    queryKey: queryKeys.recentPayments(limit),
+    queryFn: () =>
+      apiFetch<RecentPaymentsResponse>(
+        `/api/payments/recent${buildQuery({ limit })}`,
+      ),
+    staleTime: 5_000,
+    refetchInterval: 10_000,
+    refetchOnWindowFocus: true,
+  });
+}
+
+export function useValidateBotToken() {
+  return useMutation({
+    mutationFn: (botToken: string) =>
+      apiFetch<BotTokenInfo>("/api/telegram/validate-token", {
+        method: "POST",
+        body: JSON.stringify({ bot_token: botToken }),
+      }),
+  });
+}
+
+export function useCheckChannel() {
+  return useMutation({
+    mutationFn: ({
+      botToken,
+      channelInput,
+    }: {
+      botToken: string;
+      channelInput: string;
+    }) =>
+      apiFetch<ChannelCheck>("/api/telegram/check-channel", {
+        method: "POST",
+        body: JSON.stringify({
+          bot_token: botToken,
+          channel_input: channelInput,
+        }),
+      }),
+  });
+}
+
+export function useFindChannel() {
+  return useMutation({
+    mutationFn: (botToken: string) =>
+      apiFetch<ChannelDiscovery>("/api/telegram/find-channel", {
+        method: "POST",
+        body: JSON.stringify({ bot_token: botToken }),
+      }),
   });
 }
 
@@ -171,15 +257,19 @@ export function useStopListener(id: string) {
 export function useDeleteLog(listenerId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (logId: number) =>
-      apiFetch<void>(`/api/listeners/${listenerId}/logs/${logId}`, {
-        method: "DELETE",
-      }),
+    mutationFn: (logRef: string) =>
+      apiFetch<void>(
+        `/api/listeners/${listenerId}/logs/${encodeURIComponent(logRef)}`,
+        {
+          method: "DELETE",
+        },
+      ),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["logs", listenerId] });
       queryClient.invalidateQueries({ queryKey: ["payments", listenerId] });
       queryClient.invalidateQueries({ queryKey: queryKeys.listener(listenerId) });
       queryClient.invalidateQueries({ queryKey: queryKeys.listeners });
+      queryClient.invalidateQueries({ queryKey: ["recent-payments"] });
     },
   });
 }
@@ -187,16 +277,17 @@ export function useDeleteLog(listenerId: string) {
 export function useBulkDeleteLogs(listenerId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (ids: number[]) =>
+    mutationFn: (refs: string[]) =>
       apiFetch<LogDeleteResult>(`/api/listeners/${listenerId}/logs/bulk-delete`, {
         method: "POST",
-        body: JSON.stringify({ ids }),
+        body: JSON.stringify({ refs }),
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["logs", listenerId] });
       queryClient.invalidateQueries({ queryKey: ["payments", listenerId] });
       queryClient.invalidateQueries({ queryKey: queryKeys.listener(listenerId) });
       queryClient.invalidateQueries({ queryKey: queryKeys.listeners });
+      queryClient.invalidateQueries({ queryKey: ["recent-payments"] });
     },
   });
 }
@@ -214,6 +305,7 @@ export function useClearLogs(listenerId: string) {
       queryClient.invalidateQueries({ queryKey: ["payments", listenerId] });
       queryClient.invalidateQueries({ queryKey: queryKeys.listener(listenerId) });
       queryClient.invalidateQueries({ queryKey: queryKeys.listeners });
+      queryClient.invalidateQueries({ queryKey: ["recent-payments"] });
     },
   });
 }
@@ -226,6 +318,7 @@ export function useDeleteListener(id: string) {
     onSuccess: () => {
       queryClient.removeQueries({ queryKey: queryKeys.listener(id) });
       queryClient.invalidateQueries({ queryKey: queryKeys.listeners });
+      queryClient.invalidateQueries({ queryKey: ["recent-payments"] });
     },
   });
 }
@@ -235,13 +328,16 @@ export function useParseWhatsapp() {
     mutationFn: ({
       file,
       dateOrder,
+      listenerId,
     }: {
       file: File;
       dateOrder?: DateOrder | null;
+      listenerId?: string | null;
     }) => {
       const form = new FormData();
       form.set("file", file);
       if (dateOrder) form.set("date_order", dateOrder);
+      if (listenerId) form.set("listener_id", listenerId);
       return apiFetch<WhatsAppParseResponse>("/api/whatsapp/parse", {
         method: "POST",
         body: form,

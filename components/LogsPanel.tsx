@@ -14,10 +14,12 @@ import {
   TrashIcon,
   XIcon,
 } from "@/components/Icons";
+import { LogDetailModal } from "@/components/details/LogDetailModal";
 import { AnimatedTabs, TabTransition } from "@/components/ui/AnimatedTabs";
-import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { HoldButton } from "@/components/ui/HoldButton";
 import { Spinner } from "@/components/ui/Spinner";
+import { Switch } from "@/components/ui/Switch";
 import { errorMessage } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { formatDayHeading, formatNumber, formatTime } from "@/lib/format";
@@ -102,12 +104,10 @@ export function LogsPanel({
       return false;
     }
   });
-  const [pendingDelete, setPendingDelete] = useState<LogItem | null>(null);
+  const [selectedItem, setSelectedItem] = useState<LogItem | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [selectionMode, setSelectionMode] = useState(false);
-  const [selected, setSelected] = useState<Set<number>>(() => new Set());
-  const [pendingBulkDelete, setPendingBulkDelete] = useState(false);
-  const [pendingClear, setPendingClear] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [bulkError, setBulkError] = useState<string | null>(null);
   const [clearError, setClearError] = useState<string | null>(null);
   const deleteLog = useDeleteLog(listenerId);
@@ -154,11 +154,11 @@ export function LogsPanel({
     return [...grouped.entries()].map(([key, group]) => ({ key, ...group }));
   }, [items, lang, dict]);
 
-  const selectedIds = useMemo(
-    () => items.filter((item) => selected.has(item.id)).map((item) => item.id),
+  const selectedRefs = useMemo(
+    () => items.filter((item) => selected.has(item.ref)).map((item) => item.ref),
     [items, selected],
   );
-  const selectedCount = selectedIds.length;
+  const selectedCount = selectedRefs.length;
   const allSelected = items.length > 0 && selectedCount === items.length;
 
   const startSelection = () => {
@@ -171,33 +171,21 @@ export function LogsPanel({
     setSelected(new Set());
   };
 
-  const toggleSelected = (id: number) => {
+  const toggleSelected = (ref: string) => {
     setSelected((previous) => {
       const next = new Set(previous);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
+      if (next.has(ref)) next.delete(ref);
+      else next.add(ref);
       return next;
     });
   };
 
   const toggleAll = () => {
-    setSelected(allSelected ? new Set() : new Set(items.map((item) => item.id)));
+    setSelected(allSelected ? new Set() : new Set(items.map((item) => item.ref)));
   };
 
   const clearLabel =
     kind === "event" ? dict.clearEvents : kind === "message" ? dict.clearMessages : dict.clearLogs;
-  const clearTitle =
-    kind === "event"
-      ? dict.clearEventsTitle
-      : kind === "message"
-        ? dict.clearMessagesTitle
-        : dict.clearLogsTitle;
-  const clearText =
-    kind === "event"
-      ? dict.clearEventsText
-      : kind === "message"
-        ? dict.clearMessagesText
-        : dict.clearLogsText;
 
   const dismissNotice = () => {
     setNoticeDismissed(true);
@@ -247,23 +235,22 @@ export function LogsPanel({
             </select>
           </label>
 
-          <button
-            type="button"
-            onClick={() => setAutoRefresh((value) => !value)}
-            className={cn(
-              "inline-flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition",
-              autoRefresh
-                ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                : "border-stone-300 bg-white text-stone-500",
-            )}
+          <label
+            className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-stone-500 dark:text-stone-400"
             title={dict.autoRefresh}
           >
-            <RefreshIcon className={cn("h-3.5 w-3.5", autoRefresh && "animate-spin")} />
-            {dict.autoRefresh}
-            <span className="text-[10px] opacity-70">
-              {autoRefresh ? dict.on : dict.off}
+            <Switch
+              checked={autoRefresh}
+              onChange={setAutoRefresh}
+              ariaLabel={dict.autoRefresh}
+            />
+            <span className="flex items-center gap-1.5">
+              <RefreshIcon
+                className={cn("h-3.5 w-3.5", autoRefresh && "animate-spin")}
+              />
+              {dict.autoRefresh}
             </span>
-          </button>
+          </label>
 
           {!selectionMode && items.length > 0 ? (
             <>
@@ -276,22 +263,52 @@ export function LogsPanel({
                 <CheckIcon className="h-3.5 w-3.5" />
                 {dict.select}
               </button>
-              <button
-                type="button"
-                onClick={() => {
+              <HoldButton
+                onConfirm={() => {
                   setClearError(null);
-                  setPendingClear(true);
+                  setDeleteError(null);
+                  setBulkError(null);
+                  clearLogs.mutate(kind === "all" ? undefined : kind, {
+                    onSuccess: () => {
+                      setClearError(null);
+                      cancelSelection();
+                    },
+                    onError: (error) =>
+                      setClearError(errorMessage(error, dict.genericError)),
+                  });
                 }}
+                pending={clearLogs.isPending}
                 className="btn btn-secondary h-9 px-2.5 text-xs text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40"
                 title={clearLabel}
+                ariaLabel={clearLabel}
               >
                 <TrashIcon className="h-3.5 w-3.5" />
                 {clearLabel}
-              </button>
+              </HoldButton>
             </>
           ) : null}
         </div>
       </div>
+
+      {deleteError || bulkError || clearError ? (
+        <div className="flex items-start gap-2 border-b border-stone-200 bg-rose-50 px-4 py-2 text-xs leading-5 text-rose-700 dark:border-stone-800">
+          <AlertTriangleIcon className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <p className="min-w-0 flex-1">{deleteError ?? bulkError ?? clearError}</p>
+          <button
+            type="button"
+            onClick={() => {
+              setDeleteError(null);
+              setBulkError(null);
+              setClearError(null);
+            }}
+            className="-m-1 rounded p-1 text-rose-400 transition hover:bg-rose-100 hover:text-rose-600 dark:hover:bg-rose-950/60"
+            title={dict.close}
+            aria-label={dict.close}
+          >
+            <XIcon className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      ) : null}
 
       <TabTransition tabKey={kind}>
         {selectionMode ? (
@@ -309,18 +326,28 @@ export function LogsPanel({
               <span className="text-xs font-medium text-stone-500 dark:text-stone-400">
                 {formatNumber(selectedCount, lang)} {dict.selected}
               </span>
-              <button
-                type="button"
-                onClick={() => {
+              <HoldButton
+                onConfirm={() => {
+                  if (selectedRefs.length === 0) return;
                   setBulkError(null);
-                  setPendingBulkDelete(true);
+                  bulkDeleteLogs.mutate(selectedRefs, {
+                    onSuccess: () => {
+                      setBulkError(null);
+                      cancelSelection();
+                    },
+                    onError: (error) =>
+                      setBulkError(errorMessage(error, dict.genericError)),
+                  });
                 }}
+                pending={bulkDeleteLogs.isPending}
                 disabled={selectedCount === 0}
                 className="btn btn-danger h-8 px-3 text-xs"
+                title={dict.holdToDelete}
+                ariaLabel={dict.deleteSelected}
               >
                 <TrashIcon className="h-3.5 w-3.5" />
                 {dict.deleteSelected}
-              </button>
+              </HoldButton>
               <button
                 type="button"
                 onClick={cancelSelection}
@@ -389,15 +416,32 @@ export function LogsPanel({
                 <ul className="divide-y divide-stone-100 dark:divide-stone-800/60">
                   {group.items.map((item) => {
                     const text = logText(item);
-                    const refId = item.message_id ?? item.update_id;
 
                     return (
                       <li
-                        key={item.id}
+                        key={item.ref}
+                        role={selectionMode ? undefined : "button"}
+                        tabIndex={selectionMode ? undefined : 0}
+                        onClick={
+                          selectionMode ? undefined : () => setSelectedItem(item)
+                        }
+                        onKeyDown={
+                          selectionMode
+                            ? undefined
+                            : (event) => {
+                                if (event.target !== event.currentTarget) return;
+                                if (event.key === "Enter" || event.key === " ") {
+                                  event.preventDefault();
+                                  setSelectedItem(item);
+                                }
+                              }
+                        }
                         className={cn(
                           "group flex items-center gap-2.5 px-4 py-2",
+                          !selectionMode &&
+                            "cursor-pointer transition hover:bg-stone-50/70 dark:hover:bg-stone-800/50",
                           selectionMode &&
-                            selected.has(item.id) &&
+                            selected.has(item.ref) &&
                             "bg-emerald-50/60 dark:bg-emerald-950/20",
                         )}
                       >
@@ -405,8 +449,8 @@ export function LogsPanel({
                           <input
                             type="checkbox"
                             className="h-4 w-4 shrink-0 cursor-pointer rounded border-stone-300 text-emerald-600 focus:ring-emerald-500 dark:border-stone-600 dark:bg-stone-800"
-                            checked={selected.has(item.id)}
-                            onChange={() => toggleSelected(item.id)}
+                            checked={selected.has(item.ref)}
+                            onChange={() => toggleSelected(item.ref)}
                             aria-label={text}
                           />
                         ) : null}
@@ -420,7 +464,7 @@ export function LogsPanel({
                                 ? "text-rose-700 dark:text-rose-300"
                                 : "text-stone-700 dark:text-stone-300",
                             )}
-                            title={refId ? `${text} · #${refId}` : text}
+                            title={text}
                           >
                             {text}
                           </p>
@@ -447,18 +491,23 @@ export function LogsPanel({
                         </time>
 
                         {!selectionMode && item.kind === "message" ? (
-                          <button
-                            type="button"
-                            onClick={() => {
+                          <HoldButton
+                            onConfirm={() => {
                               setDeleteError(null);
-                              setPendingDelete(item);
+                              deleteLog.mutate(item.ref, {
+                                onError: (error) =>
+                                  setDeleteError(
+                                    errorMessage(error, dict.genericError),
+                                  ),
+                              });
                             }}
-                            className="shrink-0 rounded-md p-1 text-stone-300 opacity-100 transition hover:bg-rose-50 hover:text-rose-600 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
-                            title={dict.deleteMessage}
-                            aria-label={dict.deleteMessage}
+                            pending={deleteLog.isPending}
+                            className="shrink-0 rounded-md p-1 text-stone-300 transition-colors hover:bg-rose-50 hover:text-rose-600 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100 dark:hover:bg-rose-950/40 dark:hover:text-rose-400"
+                            title={dict.holdToDelete}
+                            ariaLabel={dict.deleteMessage}
                           >
                             <TrashIcon className="h-3.5 w-3.5" />
-                          </button>
+                          </HoldButton>
                         ) : null}
                       </li>
                     );
@@ -485,87 +534,11 @@ export function LogsPanel({
       )}
       </TabTransition>
 
-      {pendingDelete ? (
-        <ConfirmDialog
-          title={dict.deleteMessageTitle}
-          text={dict.deleteMessageText}
-          confirmLabel={dict.deleteMessage}
-          pendingLabel={dict.deleting}
-          pending={deleteLog.isPending}
-          error={deleteError}
-          onClose={() => {
-            if (!deleteLog.isPending) {
-              setPendingDelete(null);
-            }
-          }}
-          onConfirm={() =>
-            deleteLog.mutate(pendingDelete.id, {
-              onSuccess: () => {
-                setPendingDelete(null);
-                setDeleteError(null);
-              },
-              onError: (error) =>
-                setDeleteError(errorMessage(error, dict.genericError)),
-            })
-          }
-        />
-      ) : null}
-
-      {pendingBulkDelete ? (
-        <ConfirmDialog
-          title={dict.deleteSelectedTitle}
-          text={dict.deleteSelectedText}
-          confirmLabel={dict.deleteSelected}
-          pendingLabel={dict.deleting}
-          pending={bulkDeleteLogs.isPending}
-          error={bulkError}
-          onClose={() => {
-            if (!bulkDeleteLogs.isPending) {
-              setPendingBulkDelete(false);
-            }
-          }}
-          onConfirm={() => {
-            if (selectedIds.length === 0) {
-              setPendingBulkDelete(false);
-              return;
-            }
-            bulkDeleteLogs.mutate(selectedIds, {
-              onSuccess: () => {
-                setPendingBulkDelete(false);
-                setBulkError(null);
-                cancelSelection();
-              },
-              onError: (error) =>
-                setBulkError(errorMessage(error, dict.genericError)),
-            });
-          }}
-        />
-      ) : null}
-
-      {pendingClear ? (
-        <ConfirmDialog
-          title={clearTitle}
-          text={clearText}
-          confirmLabel={clearLabel}
-          pendingLabel={dict.clearing}
-          pending={clearLogs.isPending}
-          error={clearError}
-          onClose={() => {
-            if (!clearLogs.isPending) {
-              setPendingClear(false);
-            }
-          }}
-          onConfirm={() =>
-            clearLogs.mutate(kind === "all" ? undefined : kind, {
-              onSuccess: () => {
-                setPendingClear(false);
-                setClearError(null);
-                cancelSelection();
-              },
-              onError: (error) =>
-                setClearError(errorMessage(error, dict.genericError)),
-            })
-          }
+      {selectedItem ? (
+        <LogDetailModal
+          listenerId={listenerId}
+          item={selectedItem}
+          onClose={() => setSelectedItem(null)}
         />
       ) : null}
     </div>

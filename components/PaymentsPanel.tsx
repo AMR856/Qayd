@@ -7,16 +7,17 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   DownloadIcon,
-  SearchIcon,
   WalletIcon,
 } from "@/components/Icons";
+import { PaymentDetailModal } from "@/components/details/PaymentDetailModal";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { ExpandSearch } from "@/components/ui/ExpandSearch";
 import { errorMessage } from "@/lib/api";
 import { buildQuery } from "@/lib/api";
-import { formatDateTime, formatMonth, formatNumber } from "@/lib/format";
+import { formatDateTime, formatMonth, formatNumber, nonzeroTotals } from "@/lib/format";
 import { usePayments } from "@/lib/hooks";
 import { useI18n } from "@/lib/i18n-context";
-import type { PaymentFilters } from "@/lib/types";
+import type { Payment, PaymentFilters } from "@/lib/types";
 
 export function PaymentsPanel({
   listenerId,
@@ -32,6 +33,7 @@ export function PaymentsPanel({
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [page, setPage] = useState(1);
+  const [selectedPayment, setSelectedPayment] = useState<Payment | null>(null);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -56,6 +58,7 @@ export function PaymentsPanel({
 
   const query = usePayments(listenerId, filters, page, running);
   const data = query.data;
+  const totals = nonzeroTotals(data?.totals);
   const totalPages = Math.max(1, Math.ceil((data?.total ?? 0) / (data?.page_size ?? 25)));
 
   useEffect(() => {
@@ -86,19 +89,12 @@ export function PaymentsPanel({
             <label className="label" htmlFor="payment-search">
               {dict.searchPayments}
             </label>
-            <div className="relative">
-              <span className="pointer-events-none absolute inset-y-0 start-3 flex items-center text-stone-400">
-                <SearchIcon className="h-4 w-4" />
-              </span>
-              <input
-                id="payment-search"
-                className="input ps-10"
-                value={q}
-                maxLength={100}
-                onChange={(event) => setQ(event.target.value)}
-                placeholder={dict.searchPayments}
-              />
-            </div>
+            <ExpandSearch
+              id="payment-search"
+              value={q}
+              onChange={setQ}
+              placeholder={dict.searchPayments}
+            />
           </div>
 
           <div>
@@ -172,23 +168,28 @@ export function PaymentsPanel({
               {dict.results}
             </span>
             <span className="hidden text-stone-300 sm:inline">|</span>
-            <span>
-              {dict.filteredValue} ({dict.syp}):{" "}
-              <strong className="font-semibold text-stone-900">
-                {formatNumber(data?.total_value ?? 0, lang)}
-              </strong>
+            <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span>{dict.filteredValue}:</span>
+              {totals.length ? (
+                totals.map(([code, value], index) => (
+                  <span key={code} className="inline-flex items-baseline gap-1">
+                    {index > 0 ? (
+                      <span aria-hidden="true" className="text-stone-300">
+                        ·
+                      </span>
+                    ) : null}
+                    <strong className="font-semibold text-stone-900">
+                      {formatNumber(value, lang)}
+                    </strong>
+                    <span className="text-xs font-medium text-stone-400">{code}</span>
+                  </span>
+                ))
+              ) : (
+                <strong className="font-semibold text-stone-900">
+                  {formatNumber(0, lang)}
+                </strong>
+              )}
             </span>
-            {(data?.total_usd ?? 0) !== 0 ? (
-              <>
-                <span className="hidden text-stone-300 sm:inline">|</span>
-                <span>
-                  {dict.totalValueUsd}:{" "}
-                  <strong className="font-semibold text-stone-900">
-                    {formatNumber(data?.total_usd ?? 0, lang)}
-                  </strong>
-                </span>
-              </>
-            ) : null}
           </div>
 
           <a
@@ -245,8 +246,20 @@ export function PaymentsPanel({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-stone-100">
-                  {data.items.map((payment) => (
-                    <tr key={payment.id} className="transition hover:bg-stone-50/70">
+                  {data.items.map((payment, index) => (
+                    <tr
+                      key={`${payment.received_at}-${payment.name}-${index}`}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => setSelectedPayment(payment)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" || event.key === " ") {
+                          event.preventDefault();
+                          setSelectedPayment(payment);
+                        }
+                      }}
+                      className="cursor-pointer transition hover:bg-stone-50/70 focus-visible:bg-stone-50/70 focus-visible:outline-none"
+                    >
                       <td className="whitespace-nowrap px-4 py-3 text-xs text-stone-500">
                         {formatDateTime(payment.received_at, lang)}
                       </td>
@@ -281,7 +294,7 @@ export function PaymentsPanel({
                       >
                         {formatNumber(payment.value, lang)}{" "}
                         <span className="text-[10px] font-medium text-stone-400">
-                          {payment.currency === "USD" ? dict.usd : dict.syp}
+                          {payment.currency}
                         </span>
                       </td>
                     </tr>
@@ -319,6 +332,13 @@ export function PaymentsPanel({
           </>
         )}
       </div>
+
+      {selectedPayment ? (
+        <PaymentDetailModal
+          payment={selectedPayment}
+          onClose={() => setSelectedPayment(null)}
+        />
+      ) : null}
     </div>
   );
 }

@@ -8,21 +8,19 @@ import {
   AlertTriangleIcon,
   ArrowLeftIcon,
   InfoIcon,
-  PencilIcon,
-  PlayIcon,
-  StopIcon,
   TrashIcon,
+  WalletIcon,
 } from "@/components/Icons";
-import { ListenerFormModal } from "@/components/ListenerFormModal";
+import { ChannelCurrencySettingsModal } from "@/components/ChannelCurrencySettingsModal";
 import { LogsPanel } from "@/components/LogsPanel";
 import { PaymentsPanel } from "@/components/PaymentsPanel";
 import { AnimatedTabs, TabTransition } from "@/components/ui/AnimatedTabs";
-import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { HoldButton } from "@/components/ui/HoldButton";
 import { Modal } from "@/components/ui/Modal";
-import { Spinner } from "@/components/ui/Spinner";
 import { StatusBadge } from "@/components/ui/StatusBadge";
+import { Switch } from "@/components/ui/Switch";
 import { errorMessage } from "@/lib/api";
-import { formatDateTime, formatNumber, formatRelativeTime } from "@/lib/format";
+import { formatDateTime, formatNumber, formatRelativeTime, nonzeroTotals } from "@/lib/format";
 import {
   useDeleteListener,
   useListener,
@@ -42,9 +40,8 @@ export function ListenerDetail({ id }: { id: string }) {
   const remove = useDeleteListener(id);
 
   const [tab, setTab] = useState<Tab>("payments");
-  const [showEdit, setShowEdit] = useState(false);
   const [showInfo, setShowInfo] = useState(false);
-  const [showDelete, setShowDelete] = useState(false);
+  const [showCurrencies, setShowCurrencies] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
@@ -92,24 +89,28 @@ export function ListenerDetail({ id }: { id: string }) {
     });
   };
 
-  const title = listener.label || listener.chat_title || listener.channel_input;
+  const title = listener.label || dict.channel;
 
+  const totalStats = nonzeroTotals(listener.totals).map(([code, value]) => ({
+    label: `${dict.totalValue} (${code})`,
+    value: formatNumber(value, lang),
+    sub: null,
+  }));
   const stats = [
     {
       label: dict.totalPayments,
       value: formatNumber(listener.payment_count, lang),
       sub: null,
     },
-    {
-      label: `${dict.totalValue} (${dict.syp})`,
-      value: formatNumber(listener.total_value, lang),
-      sub: null,
-    },
-    {
-      label: dict.totalValueUsd,
-      value: `$${formatNumber(listener.total_usd, lang)}`,
-      sub: null,
-    },
+    ...(totalStats.length
+      ? totalStats
+      : [
+          {
+            label: dict.totalValue,
+            value: formatNumber(0, lang),
+            sub: null,
+          },
+        ]),
     {
       label: dict.lastPayment,
       value: listener.last_payment_at
@@ -121,18 +122,17 @@ export function ListenerDetail({ id }: { id: string }) {
     },
   ];
 
-  const infoRows = [
+  const infoRows: { label: string; value: string; ltr: boolean }[] = [
     {
-      label: dict.username,
-      value: listener.bot_username ? `@${listener.bot_username}` : "—",
+      label: dict.defaultCurrency,
+      value: listener.default_currency,
       ltr: true,
     },
     {
-      label: dict.channelId,
-      value: String(listener.resolved_chat_id ?? listener.channel_input),
+      label: dict.acceptedCurrencies,
+      value: listener.accepted_currencies.join(" · "),
       ltr: true,
     },
-    { label: dict.token, value: listener.token_hint, ltr: true },
     { label: dict.created, value: formatDateTime(listener.created_at, lang), ltr: false },
   ];
 
@@ -157,27 +157,25 @@ export function ListenerDetail({ id }: { id: string }) {
 
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-4">
+          <label className="flex cursor-pointer items-center gap-2.5">
+            <Switch
+              checked={isRunning}
+              pending={pending}
+              onChange={toggle}
+              ariaLabel={isRunning ? dict.stopListening : dict.startListening}
+            />
+            <span className="text-sm font-semibold text-stone-700 dark:text-stone-300">
+              {pending ? (isRunning ? dict.stopping : dict.starting) : dict.tracking}
+            </span>
+          </label>
           <button
             type="button"
-            onClick={toggle}
-            disabled={pending}
-            className={isRunning ? "btn btn-secondary" : "btn btn-primary"}
+            onClick={() => setShowCurrencies(true)}
+            className="btn btn-secondary"
           >
-            {pending ? (
-              <Spinner className="h-4 w-4" />
-            ) : isRunning ? (
-              <StopIcon className="h-4 w-4" />
-            ) : (
-              <PlayIcon className="h-4 w-4" />
-            )}
-            {pending
-              ? isRunning
-                ? dict.stopping
-                : dict.starting
-              : isRunning
-                ? dict.stopListening
-                : dict.startListening}
+            <WalletIcon className="h-4 w-4" />
+            {dict.currencySettings}
           </button>
           <button
             type="button"
@@ -187,27 +185,25 @@ export function ListenerDetail({ id }: { id: string }) {
             <InfoIcon className="h-4 w-4" />
             {dict.botInfo}
           </button>
-          <button
-            type="button"
-            onClick={() => setShowEdit(true)}
-            disabled={isRunning}
-            title={isRunning ? dict.editRequiresStop : dict.edit}
-            className="btn btn-secondary"
-          >
-            <PencilIcon className="h-4 w-4" />
-            {dict.edit}
-          </button>
-          <button
-            type="button"
-            onClick={() => {
+          <HoldButton
+            onConfirm={() => {
               setDeleteError(null);
-              setShowDelete(true);
+              remove.mutate(undefined, {
+                onSuccess: () => {
+                  router.replace("/");
+                  router.refresh();
+                },
+                onError: (error) =>
+                  setDeleteError(errorMessage(error, dict.genericError)),
+              });
             }}
-            className="btn btn-ghost text-rose-600 hover:bg-rose-50"
-            title={dict.delete}
+            pending={remove.isPending}
+            className="btn btn-ghost h-9 w-9 p-0 text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40"
+            title={dict.holdToDelete}
+            ariaLabel={dict.holdToDelete}
           >
             <TrashIcon className="h-4 w-4" />
-          </button>
+          </HoldButton>
         </div>
       </div>
 
@@ -227,7 +223,13 @@ export function ListenerDetail({ id }: { id: string }) {
         </p>
       ) : null}
 
-      <div className="mt-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      {deleteError ? (
+        <p className="mt-4 rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-700">
+          {deleteError}
+        </p>
+      ) : null}
+
+      <div className="mt-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-[repeat(auto-fit,minmax(170px,1fr))]">
         {stats.map((stat) => (
           <div key={stat.label} className="card p-4">
             <p className="text-xs font-medium text-stone-500">{stat.label}</p>
@@ -254,9 +256,9 @@ export function ListenerDetail({ id }: { id: string }) {
 
       <TabTransition tabKey={tab} className="mt-4">
         {tab === "logs" ? (
-          <LogsPanel listenerId={listener.id} running={isRunning} />
+          <LogsPanel listenerId={listener.ref} running={isRunning} />
         ) : (
-          <PaymentsPanel listenerId={listener.id} running={isRunning} />
+          <PaymentsPanel listenerId={listener.ref} running={isRunning} />
         )}
       </TabTransition>
 
@@ -271,7 +273,7 @@ export function ListenerDetail({ id }: { id: string }) {
                 <dt className="text-stone-500">{row.label}</dt>
                 <dd
                   dir={row.ltr ? "ltr" : undefined}
-                  className="min-w-0 break-all text-end font-mono text-stone-900"
+                  className="min-w-0 break-all text-end font-mono font-medium text-stone-900"
                 >
                   {row.value}
                 </dd>
@@ -281,33 +283,10 @@ export function ListenerDetail({ id }: { id: string }) {
         </Modal>
       ) : null}
 
-      {showEdit ? (
-        <ListenerFormModal
-          mode="edit"
+      {showCurrencies ? (
+        <ChannelCurrencySettingsModal
           listener={listener}
-          onClose={() => setShowEdit(false)}
-        />
-      ) : null}
-
-      {showDelete ? (
-        <ConfirmDialog
-          title={dict.confirmDeleteTitle}
-          text={dict.confirmDeleteText}
-          confirmLabel={dict.deleteListener}
-          pendingLabel={dict.deleting}
-          pending={remove.isPending}
-          error={deleteError}
-          onClose={() => setShowDelete(false)}
-          onConfirm={() =>
-            remove.mutate(undefined, {
-              onSuccess: () => {
-                router.replace("/");
-                router.refresh();
-              },
-              onError: (error) =>
-                setDeleteError(errorMessage(error, dict.genericError)),
-            })
-          }
+          onClose={() => setShowCurrencies(false)}
         />
       ) : null}
     </div>
