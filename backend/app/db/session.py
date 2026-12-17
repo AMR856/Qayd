@@ -4,8 +4,10 @@ from collections.abc import AsyncIterator
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
-database_url = os.getenv(
-    "DATABASE_URL", "postgresql+asyncpg://bot:bot@localhost:5432/management_bot"
+from app.db.url import normalize_db_url
+
+database_url = normalize_db_url(
+    os.getenv("DATABASE_URL", "postgresql+asyncpg://bot:bot@localhost:5432/management_bot")
 )
 
 # Default engine configuration. 'pool_pre_ping' ensures the connection is still alive before using it, preventing "MySQL server has gone away" or similar dropped-connection errors.

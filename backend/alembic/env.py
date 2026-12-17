@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from alembic import context
 from app.db.base import Base
+from app.db.url import normalize_db_url
 from app.models import (  # noqa: F401
     BotListener,
     ListenerLog,
@@ -21,7 +22,9 @@ if config.config_file_name is not None:
 
 database_url = os.getenv("DATABASE_URL")
 if database_url:
-    config.set_main_option("sqlalchemy.url", database_url.replace("%", "%%"))
+    config.set_main_option(
+        "sqlalchemy.url", normalize_db_url(database_url).replace("%", "%%")
+    )
 
 target_metadata = Base.metadata
 
