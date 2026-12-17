@@ -1,3 +1,5 @@
+from dataclasses import dataclass
+
 import httpx
 
 
@@ -14,14 +16,20 @@ class TelegramError(Exception):
 
 # An asynchronous client for interacting with the Telegram Bot API using httpx
 class TelegramClient:
-    def __init__(self, token: str, poll_timeout: int = 30):
+    def __init__(
+        self,
+        token: str,
+        poll_timeout: int = 30,
+        *,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ):
         self._token = token
         self._poll_timeout = poll_timeout
         # Configure the async HTTP client with a base URL including the bot token
         self._client = httpx.AsyncClient(
             base_url=f"https://api.telegram.org/bot{token}",
-            # Custom timeout settings. The 'read' timeout is deliberately longer than the 
-            # long-polling timeout to ensure the client doesn't prematurely drop the connection 
+            # Custom timeout settings. The 'read' timeout is deliberately longer than the
+            # long-polling timeout to ensure the client doesn't prematurely drop the connection
             # while waiting for Telegram to return updates.
             timeout=httpx.Timeout(
                 connect=10.0,
@@ -29,6 +37,7 @@ class TelegramClient:
                 write=15.0,
                 pool=10.0,
             ),
+            transport=transport,
         )
 
     # Safely closes the underlying httpx client sessions
@@ -138,3 +147,166 @@ class TelegramClient:
     # Removes any active webhook. getUpdates will fail with a 409 if a webhook is set.
     async def delete_webhook(self) -> bool:
         return await self._call("deleteWebhook", {"drop_pending_updates": False}, timeout=20)
+
+
+SUPPORTED_CHAT_TYPES = ("channel", "group", "supergroup")
+DISCOVERY_UPDATE_TYPES = (
+    "channel_post",
+    "message",
+    "edited_message",
+    "edited_channel_post",
+    "my_chat_member",
+    "chat_member",
+    "chat_join_request",
+)
+DISCOVERY_TIMEOUT_SECONDS = 5
+
+
+# Snapshot of a chat and the bot's membership in it, used by both setup validation and polling.
+@dataclass
+class ChannelInfo:
+    chat_id: int
+    chat_type: str
+    title: str | None
+    member_status: str | None
+    member_error: bool = False
+    username: str | None = None
+
+    @property
+    def is_admin(self) -> bool:
+        return self.member_status in ("creator", "administrator")
+
+    @property
+    def can_read(self) -> bool:
+        if self.member_error:
+            return False
+        if self.chat_type == "channel":
+            return self.is_admin
+        return self.member_status not in (None, "left", "kicked")
+
+
+def _validate_chat(chat: dict) -> tuple[int, str]:
+    chat_id = chat.get("id")
+    chat_type = chat.get("type")
+    if not isinstance(chat_id, int):
+        raise TelegramError(
+            "Telegram did not return a valid chat id for this channel.", code="invalid_channel"
+        )
+    if chat_type not in SUPPORTED_CHAT_TYPES:
+        raise TelegramError("The provided chat is not a channel or group.", code="invalid_channel")
+    return chat_id, chat_type
+
+
+def channel_info_from_chat(
+    chat: dict, *, member_status: str | None = None, member_error: bool = False
+) -> ChannelInfo | None:
+    try:
+        chat_id, chat_type = _validate_chat(chat)
+    except TelegramError:
+        return None
+    return ChannelInfo(
+        chat_id=chat_id,
+        chat_type=chat_type,
+        title=chat.get("title") or chat.get("username"),
+        member_status=member_status,
+        member_error=member_error,
+        username=chat.get("username"),
+    )
+
+
+def extract_chats_from_updates(updates: list[dict]) -> list[dict]:
+    chats: dict[int, dict] = {}
+    for update in reversed(updates):
+        if not isinstance(update, dict):
+            continue
+        for update_type in DISCOVERY_UPDATE_TYPES:
+            payload = update.get(update_type)
+            if not isinstance(payload, dict):
+                continue
+            chat = payload.get("chat")
+            if not isinstance(chat, dict):
+                continue
+            chat_id = chat.get("id")
+            chat_type = chat.get("type")
+            if isinstance(chat_id, int) and chat_type in SUPPORTED_CHAT_TYPES:
+                chats.setdefault(chat_id, chat)
+    return list(chats.values())
+
+
+# Resolves the channel and inspects the bot's membership without enforcing access yet.
+async def inspect_channel(client: TelegramClient, channel_input: str, bot_id: int) -> ChannelInfo:
+    chat = await client.get_chat(channel_input)
+    chat_id, chat_type = _validate_chat(chat)
+    member_status = None
+    member_error = False
+    try:
+        member = await client.get_chat_member(chat_id, bot_id)
+        member_status = member.get("status")
+    except TelegramError:
+        member_error = True
+    return ChannelInfo(
+        chat_id=chat_id,
+        chat_type=chat_type,
+        title=chat.get("title") or chat.get("username"),
+        member_status=member_status,
+        member_error=member_error,
+        username=chat.get("username"),
+    )
+
+
+async def discover_channels(
+    client: TelegramClient, *, timeout: int = DISCOVERY_TIMEOUT_SECONDS
+) -> list[ChannelInfo]:
+    me = await client.get_me()
+    bot_id = int(me.get("id") or 0)
+    webhook = await client.get_webhook_info()
+    if webhook.get("url"):
+        raise TelegramError(
+            "A webhook is configured for this bot. Remove it before searching for channels.",
+            code="webhook_conflict",
+        )
+    latest = await client.get_updates(
+        offset=-1,
+        timeout=0,
+        limit=1,
+        allowed_updates=list(DISCOVERY_UPDATE_TYPES),
+    )
+    updates = await client.get_updates(
+        offset=None,
+        timeout=timeout,
+        limit=100,
+        allowed_updates=list(DISCOVERY_UPDATE_TYPES),
+    )
+    results: list[ChannelInfo] = []
+    for chat in extract_chats_from_updates([*updates, *latest]):
+        member_status = None
+        member_error = False
+        try:
+            member = await client.get_chat_member(chat["id"], bot_id)
+            member_status = member.get("status")
+        except TelegramError:
+            member_error = True
+        info = channel_info_from_chat(chat, member_status=member_status, member_error=member_error)
+        if info is not None:
+            results.append(info)
+    return results
+
+
+# Enforces that the bot can read the channel; raises actionable TelegramErrors otherwise.
+async def require_channel_access(
+    client: TelegramClient, channel_input: str, bot_id: int
+) -> ChannelInfo:
+    info = await inspect_channel(client, channel_input, bot_id)
+    if info.member_error:
+        raise TelegramError(
+            "The bot cannot access this channel. Add the bot to the channel first.",
+            code="chat_access_denied",
+        )
+    if info.chat_type == "channel" and not info.is_admin:
+        raise TelegramError(
+            "The bot must be an administrator of the channel to read channel posts.",
+            code="not_channel_admin",
+        )
+    if info.chat_type != "channel" and info.member_status in (None, "left", "kicked"):
+        raise TelegramError("The bot is not a member of this group.", code="chat_access_denied")
+    return info

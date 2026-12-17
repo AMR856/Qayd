@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 from typing import Any, Literal
 
 from app.services.ai_parser import AIParser
+from app.services.currencies import DEFAULT_CURRENCY, empty_totals
 from app.services.exporter import resolve_row_value
 from app.services.parser import ARABIC_DIGITS, MessageParser, PaymentData
 
@@ -32,7 +33,7 @@ WHATSAPP_DEFAULT_COLUMNS: list[dict[str, Any]] = [
         "key": "currency",
         "header": "Currency",
         "field": "currency",
-        "default": "SYP",
+        "default": DEFAULT_CURRENCY,
     },
     {"key": "name", "header": "Name", "field": "name", "default": None},
     {
@@ -88,8 +89,7 @@ class WhatsAppProcessingResult:
     unmatched_messages: int
     date_order: DateOrder
     date_order_ambiguous: bool
-    total_syp: float
-    total_usd: float
+    totals: dict[str, float]
     senders: list[str]
     errors: list[str]
 
@@ -317,12 +317,17 @@ async def process_whatsapp_export(
     *,
     ai_parser: AIParser | None = None,
     date_order: DateOrder | None = None,
+    default_currency: str = DEFAULT_CURRENCY,
+    accepted_currencies: list[str] | None = None,
 ) -> WhatsAppProcessingResult:
     exported = parse_whatsapp_export(text, date_order=date_order)
     columns = whatsapp_default_columns()
     errors = list(exported.errors)
 
-    parser = MessageParser()
+    parser = MessageParser(
+        default_currency=default_currency,
+        accepted_currencies=accepted_currencies,
+    )
     parsed_by_message: list[list[PaymentData]] = []
     ai_batch: list[tuple[int, WhatsAppMessage]] = []
 
@@ -344,6 +349,7 @@ async def process_whatsapp_export(
             ai_results = await ai_parser.parse_many(
                 [message.body for _, message in ai_batch],
                 [message.date.month for _, message in ai_batch],
+                default_currencies=[parser.default_currency] * len(ai_batch),
             )
         except Exception as error:
             _add_error(errors, f"AI parser failed: {error}")
@@ -380,8 +386,10 @@ async def process_whatsapp_export(
             ]
             rows.append(row)
 
-    total_syp = sum(float(row["value"]) for row in rows if row["currency"] == "SYP")
-    total_usd = sum(float(row["value"]) for row in rows if row["currency"] == "USD")
+    totals = empty_totals()
+    for row in rows:
+        code = row["currency"] or parser.default_currency
+        totals[code] = totals.get(code, 0.0) + float(row["value"])
 
     return WhatsAppProcessingResult(
         rows=rows,
@@ -391,8 +399,7 @@ async def process_whatsapp_export(
         unmatched_messages=unmatched_messages,
         date_order=exported.date_order,
         date_order_ambiguous=exported.date_order_ambiguous,
-        total_syp=total_syp,
-        total_usd=total_usd,
+        totals=totals,
         senders=exported.senders,
         errors=errors,
     )

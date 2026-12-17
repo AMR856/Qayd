@@ -1,11 +1,9 @@
-import uuid
-
 from httpx import AsyncClient
 
 from app.db.session import SessionLocal
 from app.models.listener import BotListener
 from tests.conftest import ADMIN_SECRET, bot_token, create_user
-from tests.test_listeners import create_listener
+from tests.test_listeners import create_listener, listener_uuid
 
 HEADERS = {"X-Admin-Secret": ADMIN_SECRET}
 
@@ -112,4 +110,4 @@ async def test_admin_can_delete_user_and_owned_listeners(client: AsyncClient):
     assert all(item["id"] != user["id"] for item in users.json())
 
     async with SessionLocal() as session:
-        assert await session.get(BotListener, uuid.UUID(listener["id"])) is None
+        assert await session.get(BotListener, listener_uuid(listener)) is None

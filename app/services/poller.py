@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import logging
+import os
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -10,15 +11,20 @@ from decimal import Decimal
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.core.config import Settings
 from app.core.security import decrypt_token
 from app.models.listener import BotListener, ListenerStatus
 from app.models.log import ListenerLog, LogKind, LogLevel
 from app.models.payment import Payment
 from app.models.user import User
 from app.services.ai_parser import AIParser
+from app.services.currencies import (
+    DEFAULT_CURRENCY,
+    SUPPORTED_CURRENCY_CODES,
+    normalize_currency_code,
+    normalize_currency_codes,
+)
 from app.services.parser import MessageParser
-from app.services.telegram import TelegramClient, TelegramError
+from app.services.telegram import TelegramClient, TelegramError, require_channel_access
 
 logger = logging.getLogger(__name__)
 
@@ -72,14 +78,17 @@ class PollerManager:
     def __init__(
         self,
         session_factory: async_sessionmaker[AsyncSession],
-        settings: Settings,
     ):
         self._session_factory = session_factory
-        self._settings = settings
+        self._log_retention_days = int(os.getenv("LOG_RETENTION_DAYS", "7"))
+        self._telegram_poll_timeout = int(os.getenv("TELEGRAM_POLL_TIMEOUT", "30"))
+        self._telegram_poll_limit = max(
+            1, min(100, int(os.getenv("TELEGRAM_POLL_LIMIT", "100")))
+        )
         self._runtimes: dict[uuid.UUID, Runtime] = {}
         self._lock = asyncio.Lock()
         self._retention_task: asyncio.Task | None = None
-        self._ai_parser = AIParser(settings)
+        self._ai_parser = AIParser()
 
     async def startup(self) -> None:
         async with self._session_factory() as session:
@@ -97,7 +106,7 @@ class PollerManager:
                 await self.start_listener(listener_id, resumed=True)
             except ListenerStartError as error:
                 logger.warning("Could not resume listener %s: %s", listener_id, error.message)
-        if self._settings.log_retention_days > 0:
+        if self._log_retention_days > 0:
             await self.cleanup_old_logs()
             self._retention_task = asyncio.create_task(self._retention_loop())
 
@@ -126,8 +135,17 @@ class PollerManager:
                 channel_input = listener.channel_input
                 last_update_id = listener.last_update_id
                 parser_state = listener.parser_state or {}
+                default_currency = (
+                    normalize_currency_code(listener.default_currency)
+                    or DEFAULT_CURRENCY
+                )
+                accepted_currencies = normalize_currency_codes(
+                    listener.accepted_currencies
+                ) or list(SUPPORTED_CURRENCY_CODES)
+                if default_currency not in accepted_currencies:
+                    accepted_currencies.append(default_currency)
 
-            client = TelegramClient(token, poll_timeout=self._settings.telegram_poll_timeout)
+            client = TelegramClient(token, poll_timeout=self._telegram_poll_timeout)
             try:
                 me = await client.get_me()
                 webhook = await client.get_webhook_info()
@@ -137,36 +155,7 @@ class PollerManager:
                         "polling, because Telegram does not allow both at the same time.",
                         code="webhook_conflict",
                     )
-                chat = await client.get_chat(channel_input)
-                chat_id = chat.get("id")
-                chat_type = chat.get("type")
-                if not isinstance(chat_id, int):
-                    raise ListenerStartError(
-                        "Telegram did not return a valid chat id for this channel.",
-                        code="invalid_channel",
-                    )
-                if chat_type not in ("channel", "group", "supergroup"):
-                    raise ListenerStartError(
-                        "The provided chat is not a channel or group.", code="invalid_channel"
-                    )
-                try:
-                    member = await client.get_chat_member(chat_id, me["id"])
-                    member_status = member.get("status")
-                except TelegramError as error:
-                    raise ListenerStartError(
-                        "The bot cannot access this channel. Add the bot to the channel first.",
-                        code="chat_access_denied",
-                    ) from error
-                allowed = ("creator", "administrator")
-                if chat_type == "channel" and member_status not in allowed:
-                    raise ListenerStartError(
-                        "The bot must be an administrator of the channel to read channel posts.",
-                        code="not_channel_admin",
-                    )
-                if chat_type != "channel" and member_status in ("left", "kicked"):
-                    raise ListenerStartError(
-                        "The bot is not a member of this group.", code="chat_access_denied"
-                    )
+                chat = await require_channel_access(client, channel_input, me["id"])
 
                 skipped_to = last_update_id
                 if last_update_id is None:
@@ -179,8 +168,8 @@ class PollerManager:
                     if listener is None:
                         raise ListenerStartError("Channel not found", code="not_found")
                     listener.status = ListenerStatus.RUNNING
-                    listener.resolved_chat_id = chat_id
-                    listener.chat_title = chat.get("title") or chat.get("username")
+                    listener.resolved_chat_id = chat.chat_id
+                    listener.chat_title = chat.title
                     listener.bot_username = me.get("username")
                     listener.last_update_id = skipped_to
                     listener.last_error = None
@@ -201,12 +190,15 @@ class PollerManager:
                 await self._apply_error(listener_id, message)
                 raise ListenerStartError(message, code="unexpected_error") from error
 
-            parser = MessageParser()
+            parser = MessageParser(
+                default_currency=default_currency,
+                accepted_currencies=accepted_currencies,
+            )
             parser.restore(parser_state)
             runtime = Runtime(
                 listener_id=listener_id,
                 token=token,
-                resolved_chat_id=chat_id,
+                resolved_chat_id=chat.chat_id,
                 client=client,
                 parser=parser,
                 last_update_id=skipped_to,
@@ -252,8 +244,8 @@ class PollerManager:
                 try:
                     updates = await runtime.client.get_updates(
                         offset=offset,
-                        timeout=self._settings.telegram_poll_timeout,
-                        limit=self._settings.telegram_poll_limit,
+                        timeout=self._telegram_poll_timeout,
+                        limit=self._telegram_poll_limit,
                         allowed_updates=ALLOWED_UPDATES,
                     )
                     backoff = 1
@@ -330,6 +322,7 @@ class PollerManager:
             await self._save_progress(runtime.listener_id, update_id, None)
             return
 
+        await self._refresh_currencies(runtime)
         message_id = message.get("message_id")
         base_state = runtime.parser.snapshot()
         parse_error: Exception | None = None
@@ -375,7 +368,9 @@ class PollerManager:
         ):
             try:
                 ai_payments = await runtime.ai_parser.parse(
-                    text, default_month=message_date.month if message_date else None
+                    text,
+                    default_month=message_date.month if message_date else None,
+                    default_currency=runtime.parser.default_currency,
                 )
             except Exception as error:
                 ai_error = error
@@ -641,6 +636,21 @@ class PollerManager:
                 listener.last_error_at = datetime.now(UTC)
                 await session.commit()
 
+    async def _refresh_currencies(self, runtime: Runtime) -> None:
+        async with self._session_factory() as session:
+            row = (
+                await session.execute(
+                    select(
+                        BotListener.default_currency,
+                        BotListener.accepted_currencies,
+                    ).where(BotListener.id == runtime.listener_id)
+                )
+            ).first()
+        if row is None:
+            return
+        default_currency, accepted_currencies = row
+        runtime.parser.set_currencies(default_currency, accepted_currencies)
+
     async def _log_event(self, listener_id: uuid.UUID, level: str, text: str) -> None:
         async with self._session_factory() as session:
             listener = await session.get(BotListener, listener_id)
@@ -657,7 +667,7 @@ class PollerManager:
             await session.commit()
 
     async def cleanup_old_logs(self) -> None:
-        days = self._settings.log_retention_days
+        days = self._log_retention_days
         if days <= 0:
             return
         cutoff = datetime.now(UTC) - timedelta(days=days)

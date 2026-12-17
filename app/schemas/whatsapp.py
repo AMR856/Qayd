@@ -33,6 +33,7 @@ class WhatsAppParseResponse(BaseModel):
     unmatched_messages: int
     date_order: Literal["dmy", "mdy"]
     date_order_ambiguous: bool
+    totals: dict[str, float] = Field(default_factory=dict)
     total_syp: float
     total_usd: float
     senders: list[str]

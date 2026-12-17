@@ -1,8 +1,9 @@
+import os
+
 from fastapi import APIRouter, HTTPException, Response, status
 from sqlalchemy import select
 
 from app.api.deps import CurrentUser, SessionDep
-from app.core.config import get_settings
 from app.core.security import create_access_token, verify_password
 from app.models.user import User
 from app.schemas.auth import LoginRequest, UserOut
@@ -13,7 +14,13 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 def _set_auth_cookie(response: Response, user: User) -> None:
 
     # Set an authentication cookie for the user after successful login
-    settings = get_settings()
+    expire_days = int(os.getenv("ACCESS_TOKEN_EXPIRE_DAYS", "7"))
+    cookie_secure = os.getenv("COOKIE_SECURE", "false").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
     # Create an access token for the user and set it as an HTTP-only cookie in the response
     token = create_access_token(user.id, user.token_version)
     response.set_cookie(
@@ -21,8 +28,8 @@ def _set_auth_cookie(response: Response, user: User) -> None:
         value=token,
         httponly=True,
         samesite="lax",
-        secure=settings.cookie_secure,
-        max_age=settings.access_token_expire_days * 24 * 60 * 60,
+        secure=cookie_secure,
+        max_age=expire_days * 24 * 60 * 60,
         path="/",
     )
 

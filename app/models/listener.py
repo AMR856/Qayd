@@ -2,10 +2,13 @@ import uuid
 from datetime import datetime
 from enum import StrEnum
 
-from sqlalchemy import JSON, BigInteger, DateTime, ForeignKey, String, Text
+from sqlalchemy import JSON, BigInteger, DateTime, ForeignKey, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, utcnow
+
+DEFAULT_CURRENCY = "SYP"
+DEFAULT_ACCEPTED_CURRENCIES = ("SYP", "EGP", "USD")
 
 
 # Define an enumeration for the different statuses that a listener can have, including stopped, running, and error
@@ -31,6 +34,18 @@ class BotListener(Base):
 
     # The raw channel identifier provided by the user (e.g., an @username, URL, or raw ID).
     channel_input: Mapped[str] = mapped_column(String(255))
+
+    # Default currency for this channel when a payment message does not specify one.
+    default_currency: Mapped[str] = mapped_column(
+        String(8), default=DEFAULT_CURRENCY, server_default=DEFAULT_CURRENCY
+    )
+
+    # Currencies this channel accepts; payments in other currencies are ignored.
+    accepted_currencies: Mapped[list[str]] = mapped_column(
+        JSON,
+        default=lambda: list(DEFAULT_ACCEPTED_CURRENCIES),
+        server_default=text("'[\"SYP\",\"EGP\",\"USD\"]'"),
+    )
     
     # The actual numerical chat ID resolved by the platform API from the channel_input.
     resolved_chat_id: Mapped[int | None] = mapped_column(BigInteger)

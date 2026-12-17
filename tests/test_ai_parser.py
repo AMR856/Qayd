@@ -3,19 +3,21 @@ import json
 import httpx
 import pytest
 
-from app.core.config import Settings
 from app.services.ai_parser import AIParseError, AIParser
 
 
-def make_settings(**overrides) -> Settings:
-    values = {
-        "openrouter_api_key": "test-key",
-        "openrouter_model": "test/model",
-        "openrouter_base_url": "https://openrouter.test/api/v1",
-        "openrouter_timeout_seconds": 5,
-    }
-    values.update(overrides)
-    return Settings(_env_file=None, **values)
+def make_ai_parser(
+    *,
+    transport: httpx.AsyncBaseTransport | None = None,
+    api_key: str = "test-key",
+) -> AIParser:
+    return AIParser(
+        api_key=api_key,
+        model="test/model",
+        base_url="https://openrouter.test/api/v1",
+        timeout=5,
+        transport=transport,
+    )
 
 
 async def test_parse_normalizes_ai_payments():
@@ -62,7 +64,7 @@ async def test_parse_normalizes_ai_payments():
             200, json={"choices": [{"message": {"content": content}}]}
         )
 
-    parser = AIParser(make_settings(), transport=httpx.MockTransport(handler))
+    parser = make_ai_parser(transport=httpx.MockTransport(handler))
     payments = await parser.parse("أحمد دفع 1500", default_month=10)
 
     assert len(payments) == 2
@@ -111,7 +113,7 @@ async def test_currency_words_are_removed_from_description():
             },
         )
 
-    parser = AIParser(make_settings(), transport=httpx.MockTransport(handler))
+    parser = make_ai_parser(transport=httpx.MockTransport(handler))
     payments = await parser.parse("علاء لطيفة ليرة سوري تسديد + باقات 300", default_month=4)
 
     assert len(payments) == 1
@@ -151,7 +153,7 @@ async def test_payment_without_customer_name_gets_unknown_fallback():
             },
         )
 
-    parser = AIParser(make_settings(), transport=httpx.MockTransport(handler))
+    parser = make_ai_parser(transport=httpx.MockTransport(handler))
     payments = await parser.parse("850 اجار نجار", default_month=12)
 
     assert len(payments) == 1
@@ -194,7 +196,7 @@ async def test_negative_refund_and_arabic_currency_are_normalized():
             },
         )
 
-    parser = AIParser(make_settings(), transport=httpx.MockTransport(handler))
+    parser = make_ai_parser(transport=httpx.MockTransport(handler))
     payments = await parser.parse("ترجيع 75 دولار لأحمد")
 
     assert len(payments) == 1
@@ -238,7 +240,7 @@ async def test_parse_many_maps_results_by_index():
             },
         )
 
-    parser = AIParser(make_settings(), transport=httpx.MockTransport(handler))
+    parser = make_ai_parser(transport=httpx.MockTransport(handler))
     results = await parser.parse_many(["first", "second"], [10, 11])
 
     assert results[0] == []
@@ -271,7 +273,7 @@ async def test_parse_retries_without_response_format():
             },
         )
 
-    parser = AIParser(make_settings(), transport=httpx.MockTransport(handler))
+    parser = make_ai_parser(transport=httpx.MockTransport(handler))
 
     assert await parser.parse("hello") == []
     assert calls == 2
@@ -281,7 +283,7 @@ async def test_parse_raises_on_http_error():
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(500, json={"error": {"message": "boom"}})
 
-    parser = AIParser(make_settings(), transport=httpx.MockTransport(handler))
+    parser = make_ai_parser(transport=httpx.MockTransport(handler))
 
     with pytest.raises(AIParseError, match="500"):
         await parser.parse("hello")
@@ -291,8 +293,8 @@ async def test_disabled_parser_does_not_call_network():
     def handler(request: httpx.Request) -> httpx.Response:
         raise AssertionError("network should not be used")
 
-    parser = AIParser(
-        make_settings(openrouter_api_key=""),
+    parser = make_ai_parser(
+        api_key="",
         transport=httpx.MockTransport(handler),
     )
 

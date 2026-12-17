@@ -6,6 +6,7 @@ from sqlalchemy import case, func, select
 
 from app.api.deps import CurrentUser, OwnedListener, SessionDep
 from app.core.security import (
+    encode_ref,
     encrypt_token,
     token_fingerprint,
     token_hint,
@@ -14,6 +15,12 @@ from app.models.listener import BotListener, ListenerStatus
 from app.models.log import ListenerLog, LogKind, LogLevel
 from app.models.payment import Payment
 from app.schemas.listener import ListenerCreate, ListenerOut, ListenerUpdate
+from app.services.currencies import (
+    DEFAULT_CURRENCY,
+    SUPPORTED_CURRENCY_CODES,
+    empty_totals,
+    normalize_currency_code,
+)
 from app.services.poller import ListenerStartError, PollerManager
 
 # Define the API router for listener-related endpoints
@@ -26,29 +33,33 @@ def _to_out(
     listener: BotListener,
     *,
     payment_count: int = 0,
-    total_value: float = 0.0,
-    total_usd: float = 0.0,
+    totals: dict[str, float] | None = None,
     payments_today: int = 0,
     last_payment_at: datetime | None = None,
     last_activity_at: datetime | None = None,
 ) -> ListenerOut:
     # Return a ListenerOut instance populated with the listener's data and computed statistics
+    merged_totals = {**empty_totals(), **(totals or {})}
+    default_currency = (
+        normalize_currency_code(listener.default_currency) or DEFAULT_CURRENCY
+    )
+    accepted_currencies = list(
+        listener.accepted_currencies or SUPPORTED_CURRENCY_CODES
+    )
     return ListenerOut(
-        id=listener.id,
+        ref=encode_ref(listener.id),
         label=listener.label,
-        channel_input=listener.channel_input,
-        resolved_chat_id=listener.resolved_chat_id,
-        chat_title=listener.chat_title,
-        bot_username=listener.bot_username,
         status=str(listener.status),
         last_error=listener.last_error,
         last_error_at=listener.last_error_at,
-        token_hint=listener.token_hint,
         created_at=listener.created_at,
         updated_at=listener.updated_at,
+        default_currency=default_currency,
+        accepted_currencies=accepted_currencies,
         payment_count=payment_count,
-        total_value=total_value,
-        total_usd=total_usd,
+        totals=merged_totals,
+        total_value=float(merged_totals.get("SYP", 0.0)),
+        total_usd=float(merged_totals.get("USD", 0.0)),
         payments_today=payments_today,
         last_payment_at=last_payment_at,
         last_activity_at=last_activity_at,
@@ -59,39 +70,38 @@ def _to_out(
 # totals per currency, today's count, latest payment, and latest log timestamp
 async def _stats(
     session, listener_id: uuid.UUID
-) -> tuple[int, float, float, int, datetime | None, datetime | None]:
+) -> tuple[int, dict[str, float], int, datetime | None, datetime | None]:
     today_start = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
-    # Query to count total payments, sum values per currency, and find the latest payment
-    payment_row = (
+    rows = (
         await session.execute(
             select(
+                Payment.currency,
                 func.count(Payment.id),
-                func.coalesce(
-                    func.sum(case((Payment.currency == "SYP", Payment.value), else_=0)), 0
-                ),
-                func.coalesce(
-                    func.sum(case((Payment.currency == "USD", Payment.value), else_=0)), 0
-                ),
+                func.coalesce(func.sum(Payment.value), 0),
                 func.coalesce(
                     func.sum(case((Payment.received_at >= today_start, 1), else_=0)), 0
                 ),
-                func.max(Payment.received_at),
-            ).where(Payment.listener_id == listener_id)
+            )
+            .where(Payment.listener_id == listener_id)
+            .group_by(Payment.currency)
         )
-    ).one()
-    
+    ).all()
+    totals = empty_totals()
+    count = 0
+    today = 0
+    for currency, currency_count, currency_total, currency_today in rows:
+        code = currency or DEFAULT_CURRENCY
+        totals[code] = float(currency_total or 0)
+        count += int(currency_count or 0)
+        today += int(currency_today or 0)
+    last_payment = await session.scalar(
+        select(func.max(Payment.received_at)).where(Payment.listener_id == listener_id)
+    )
     # Query to find the most recent log entry's creation time
     last_activity = await session.scalar(
         select(func.max(ListenerLog.created_at)).where(ListenerLog.listener_id == listener_id)
     )
-    return (
-        int(payment_row[0] or 0),
-        float(payment_row[1] or 0),
-        float(payment_row[2] or 0),
-        int(payment_row[3] or 0),
-        payment_row[4],
-        last_activity,
-    )
+    return count, totals, today, last_payment, last_activity
 
 
 # Retrieves the PollerManager instance from the FastAPI application state,
@@ -149,17 +159,24 @@ async def list_listeners(user: CurrentUser, session: SessionDep):
             .group_by(Payment.listener_id, Payment.currency)
         )
     ).all()
-    payments: dict[uuid.UUID, dict[str, float | int | datetime | None]] = {}
+    payments: dict[uuid.UUID, dict[str, object]] = {}
     for listener_id, currency, count, total, today_count, last_payment in payment_rows:
         stats = payments.setdefault(
             listener_id,
-            {"count": 0, "SYP": 0.0, "USD": 0.0, "today": 0, "last_payment": None},
+            {
+                "count": 0,
+                "totals": empty_totals(),
+                "today": 0,
+                "last_payment": None,
+            },
         )
         stats["count"] = int(stats["count"]) + int(count or 0)
-        key = currency or "SYP"
-        stats[key] = float(stats.get(key, 0.0)) + float(total or 0)
+        totals = stats["totals"]
+        code = currency or DEFAULT_CURRENCY
+        totals[code] = float(totals.get(code, 0.0)) + float(total or 0)
         stats["today"] = int(stats["today"]) + int(today_count or 0)
-        if last_payment and (stats["last_payment"] is None or last_payment > stats["last_payment"]):
+        previous = stats["last_payment"]
+        if last_payment and (previous is None or last_payment > previous):
             stats["last_payment"] = last_payment
     
     # Batch fetch the last activity timestamp for all retrieved listeners
@@ -177,8 +194,7 @@ async def list_listeners(user: CurrentUser, session: SessionDep):
         _to_out(
             listener,
             payment_count=int(payments.get(listener.id, {}).get("count", 0)),
-            total_value=float(payments.get(listener.id, {}).get("SYP", 0.0)),
-            total_usd=float(payments.get(listener.id, {}).get("USD", 0.0)),
+            totals=payments.get(listener.id, {}).get("totals"),
             payments_today=int(payments.get(listener.id, {}).get("today", 0)),
             last_payment_at=payments.get(listener.id, {}).get("last_payment"),
             last_activity_at=activity.get(listener.id),
@@ -206,6 +222,10 @@ async def create_listener(payload: ListenerCreate, user: CurrentUser, session: S
         user_id=user.id,
         label=payload.label,
         channel_input=payload.channel_input,
+        default_currency=payload.default_currency,
+        accepted_currencies=list(
+            payload.accepted_currencies or SUPPORTED_CURRENCY_CODES
+        ),
         token_encrypted=encrypt_token(payload.bot_token),
         token_fingerprint=fingerprint,
         token_hint=token_hint(payload.bot_token),
@@ -233,14 +253,13 @@ async def create_listener(payload: ListenerCreate, user: CurrentUser, session: S
 @router.get("/{listener_id}", response_model=ListenerOut)
 async def get_listener(listener: OwnedListener, session: SessionDep):
     # 'listener' is automatically fetched and verified by the 'OwnedListener' dependency
-    count, total, total_usd, today, last_payment, activity = await _stats(
+    count, totals, today, last_payment, activity = await _stats(
         session, listener.id
     )
     return _to_out(
         listener,
         payment_count=count,
-        total_value=total,
-        total_usd=total_usd,
+        totals=totals,
         payments_today=today,
         last_payment_at=last_payment,
         last_activity_at=activity,
@@ -250,15 +269,46 @@ async def get_listener(listener: OwnedListener, session: SessionDep):
 # PATCH endpoint to update specific fields of an existing listener
 @router.patch("/{listener_id}", response_model=ListenerOut)
 async def update_listener(payload: ListenerUpdate, listener: OwnedListener, session: SessionDep):
-    # Prevent modifications while the background task is actively running
-    if listener.status == ListenerStatus.RUNNING:
+    fields = payload.model_fields_set
+    currency_fields = {"default_currency", "accepted_currencies"}
+
+    # Prevent modifications while the background task is actively running,
+    # except for currency settings which are refreshed on every message.
+    if listener.status == ListenerStatus.RUNNING and fields - currency_fields:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Stop tracking before editing it",
         )
-        
-    fields = payload.model_fields_set
-    
+
+    if "default_currency" in fields or "accepted_currencies" in fields:
+        if "default_currency" in fields and payload.default_currency is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="default_currency is required",
+            )
+        if "accepted_currencies" in fields and payload.accepted_currencies is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="accepted_currencies is required",
+            )
+        new_default = (
+            payload.default_currency
+            if "default_currency" in fields and payload.default_currency
+            else normalize_currency_code(listener.default_currency) or DEFAULT_CURRENCY
+        )
+        new_accepted = (
+            list(payload.accepted_currencies)
+            if "accepted_currencies" in fields and payload.accepted_currencies
+            else list(listener.accepted_currencies or SUPPORTED_CURRENCY_CODES)
+        )
+        if new_default not in new_accepted:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="default_currency must be one of accepted_currencies",
+            )
+        listener.default_currency = new_default
+        listener.accepted_currencies = new_accepted
+
     # Update the display label if provided
     if "label" in fields:
         listener.label = payload.label
@@ -306,14 +356,13 @@ async def update_listener(payload: ListenerUpdate, listener: OwnedListener, sess
 
     await session.commit()
     await session.refresh(listener)
-    count, total, total_usd, today, last_payment, activity = await _stats(
+    count, totals, today, last_payment, activity = await _stats(
         session, listener.id
     )
     return _to_out(
         listener,
         payment_count=count,
-        total_value=total,
-        total_usd=total_usd,
+        totals=totals,
         payments_today=today,
         last_payment_at=last_payment,
         last_activity_at=activity,
@@ -345,14 +394,13 @@ async def start_listener(listener: OwnedListener, request: Request, session: Ses
         ) from error
         
     await session.refresh(listener)
-    count, total, total_usd, today, last_payment, activity = await _stats(
+    count, totals, today, last_payment, activity = await _stats(
         session, listener.id
     )
     return _to_out(
         listener,
         payment_count=count,
-        total_value=total,
-        total_usd=total_usd,
+        totals=totals,
         payments_today=today,
         last_payment_at=last_payment,
         last_activity_at=activity,
@@ -367,14 +415,13 @@ async def stop_listener(listener: OwnedListener, request: Request, session: Sess
     await manager.stop_listener(listener.id)
     
     await session.refresh(listener)
-    count, total, total_usd, today, last_payment, activity = await _stats(
+    count, totals, today, last_payment, activity = await _stats(
         session, listener.id
     )
     return _to_out(
         listener,
         payment_count=count,
-        total_value=total,
-        total_usd=total_usd,
+        totals=totals,
         payments_today=today,
         last_payment_at=last_payment,
         last_activity_at=activity,

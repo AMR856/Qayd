@@ -14,7 +14,7 @@ class FakeAIParser:
         self.payments = payments
         self.calls: list[list[str]] = []
 
-    async def parse_many(self, texts, default_months=None):
+    async def parse_many(self, texts, default_months=None, default_currencies=None):
         self.calls.append(list(texts))
         return [list(self.payments) for _ in texts]
 
